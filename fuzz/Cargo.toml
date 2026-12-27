@@ -1,0 +1,33 @@
+# Not a part of the workspace: only `scripts/fuzz.ps1` builds it. See README.md.
+[package]
+name = "fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+agent = { path = "../crates/agent" }
+engine = { path = "../crates/engine" }
+markdown = { path = "../crates/markdown" }
+movein = { path = "../crates/movein" }
+netcheck = { path = "../crates/netcheck" }
+speed = { path = "../crates/speed" }
+storage = { path = "../crates/storage" }
+ui = { path = "../crates/ui" }
+vault = { path = "../crates/vault" }
+video = { path = "../crates/video" }
+
+[build-dependencies]
+cc = "1"
+
+[patch.crates-io]
+gpui_platform_windows = { path = "../vendor/gpui_platform_windows" }
+
+# Fast, but every wrong sum and every broken promise is a crash.
+[profile.release]
+debug-assertions = true
+overflow-checks = true
+debug = "line-tables-only"
+
+[workspace]

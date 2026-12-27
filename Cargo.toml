@@ -1,0 +1,81 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/agent",
+    "crates/app",
+    "crates/bench",
+    "crates/engine",
+    "crates/markdown",
+    "crates/movein",
+    "crates/netcheck",
+    "crates/setup",
+    "crates/speed",
+    "crates/storage",
+    "crates/tabs",
+    "crates/ui",
+    "crates/vault",
+    "crates/video",
+]
+exclude = ["vendor"]
+
+[workspace.package]
+version = "0.1.0-beta.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+agent = { path = "crates/agent" }
+engine = { path = "crates/engine" }
+markdown = { path = "crates/markdown" }
+movein = { path = "crates/movein" }
+netcheck = { path = "crates/netcheck" }
+speed = { path = "crates/speed" }
+storage = { path = "crates/storage" }
+tabs = { path = "crates/tabs" }
+ui = { path = "crates/ui" }
+vault = { path = "crates/vault" }
+video = { path = "crates/video" }
+
+anyhow = "1"
+futures = "0.3"
+# GPUI is pre-1.0. Pin exactly and upgrade both together.
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"
+gpui_platform_windows = "=0.3.0"
+raw-window-handle = "0.6"
+memchr = "2.8.4"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = "0.3"
+unicode-segmentation = "1"
+# The one that `windows` 0.62 uses.
+windows-future = "0.3"
+webview2-com = "=0.39.1"
+# Must match the version GPUI and webview2-com use.
+sha2 = "0.11.3"
+# Reads manifests of streams. GPUI brings it along anyway.
+roxmltree = "0.21.3"
+url = "2.5"
+windows = "0.62"
+
+# Draws only when something changed. See DASH-CHANGES.md in that folder.
+[patch.crates-io]
+gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
+# Paints only what has changed. See DASH-CHANGES.md in that folder.
+gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+# Only fuzz/ sets it. See fuzz/README.md.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

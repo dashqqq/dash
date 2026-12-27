@@ -1,0 +1,128 @@
+dash 0.1.0-beta.1
+=================
+
+dash is a small web browser for Windows 10 and 11, 64 bit, made by dashqqq.
+Thank you for trying it.
+
+KEEP YOUR USUAL BROWSER, and use dash as a second one. This is an early
+version that has been tested on one PC only. Don't keep anything in it that
+you couldn't lose.
+
+The page of dash is  https://github.com/dashqqq/dash
+
+
+INSTALL
+
+Not sure which file to take? Take Setup.
+
+  Setup:    dash-0.1.0-beta.1-setup.exe
+            Start it and press "Install". dash is then in the Start menu.
+
+  Portable: dash-0.1.0-beta.1-portable.zip
+            For using dash without installing it. Right-click the file,
+            choose "Extract All", and start dash.exe in the new folder.
+
+Setup and Portable share the same data. If you use both, you see the same
+tabs, history and settings in both.
+
+You will probably see two warnings, because few people have dash yet and it is
+not signed. Only go on if the file comes from the page above, or directly from
+the person who told you about dash:
+
+  Your browser may say that the file "isn't commonly downloaded", and hold it
+  back. Point at the file in the list of downloads and choose "Keep". It may
+  be behind three dots, and it may ask once more.
+
+  Windows may say "Windows protected your PC". Click "More info", then "Run
+  anyway".
+
+If you like, check the file before you start it. The page above says how. You
+don't have to.
+
+If your virus protection names a virus, stop, and report it (see below).
+
+Is WebView2 missing? dash needs this free part from Microsoft to show pages.
+Almost every PC has it. If yours doesn't, Setup gets it for you. With
+Portable, get it yourself:
+  1. Open https://developer.microsoft.com/microsoft-edge/webview2/
+  2. Find "Evergreen Bootstrapper" there, and press the "Download" under it.
+     Not one of the other downloads.
+  3. Start the file that you got. Then start dash again.
+
+
+UPDATE
+
+Close dash first. Your tabs, history and settings stay.
+
+  Setup:    Start the new Setup.
+
+  Portable: Right-click the new zip file, choose "Extract All", and start
+            dash.exe in the new folder. Then delete the old folder.
+
+
+REMOVE
+
+  Setup:    Open Windows Settings, then "Apps" (Windows 11: "Installed
+            apps"), find dash and choose "Uninstall". It asks whether you
+            want to keep your data.
+
+  Portable: Delete the folder with dash.exe. Your tabs, history and settings
+            are in another place. To delete them too:
+            1. Hold the Windows key and press R.
+            2. Type  %LOCALAPPDATA%  and press Enter. A folder opens.
+            3. Delete the folder "dash" in it. Don't do that if you also
+               use the installed dash: it has the same data.
+
+Files that you have downloaded stay in your Downloads folder.
+
+
+GOOD TO KNOW
+
+dash pauses tabs in the background, and later closes their pages to free
+memory. When you go back to a closed one, its page loads again.
+
+
+WHAT IS MISSING
+
+- dash can't be the standard browser, and can't open files from your PC, such
+  as a PDF
+- Only one normal window. Ctrl+Shift+N opens a private one
+- You can't drop links or files on the tabs or the address bar
+- It doesn't update by itself, and it doesn't share your tabs and bookmarks
+  with your phone or another PC
+- It can't translate pages, and has no extensions. An ad blocker can be turned
+  on in Settings
+- Netflix and other protected video have not been tested
+
+In Settings, saving passwords is off, and so is "Agent mode", with which other
+programs could use dash. Please leave both off.
+
+
+KNOWN FAULTS
+
+- dash warns about lost text only if the page itself asks. Send or save long
+  texts before you close a tab or the window
+- A very short click on minimize, maximize or close is sometimes lost. Click
+  again
+- Movements can stutter while the PC is very busy
+
+
+REPORT A PROBLEM
+
+Write it at  https://github.com/dashqqq/dash/issues  or, if you know the person
+who gave you dash, tell them directly:
+
+1. What you did, what happened, and what you expected
+2. The version of dash: open its menu, then Settings. The version is at the
+   left, or at the top right if the window is narrow
+3. The version of Windows: hold the Windows key and press R, type  winver  and
+   press Enter
+4. A picture, if it helps. Everybody can see it there, so check first that
+   nothing private is in it
+
+If a fault could harm others, don't write it there. This page says how to
+report it privately:  https://github.com/dashqqq/dash/security/policy
+
+dash sends no reports by itself. But the part that shows the pages is made by
+Microsoft, and it tells Microsoft about pages and downloads, to warn you of
+dangerous ones. More is in PRIVACY.txt.

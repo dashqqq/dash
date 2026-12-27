@@ -1,0 +1,36 @@
+[package]
+name = "engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures.workspace = true
+serde_json.workspace = true
+speed.workspace = true
+tracing.workspace = true
+video.workspace = true
+webview2-com.workspace = true
+windows = { workspace = true, features = [
+    "Networking_Connectivity",
+    "Win32_Foundation",
+    "Win32_Networking_WinHttp",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[features]
+# Only for `bench vault`: takes pages of this computer without encryption, because the tests
+# have no server with a certificate. Never in a package.
+http-for-tests = []
+
+[lints]
+workspace = true

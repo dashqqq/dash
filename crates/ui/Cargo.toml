@@ -1,0 +1,32 @@
+[package]
+name = "ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+agent.workspace = true
+anyhow.workspace = true
+engine.workspace = true
+futures.workspace = true
+gpui.workspace = true
+gpui_platform_windows.workspace = true
+markdown.workspace = true
+movein.workspace = true
+netcheck.workspace = true
+raw-window-handle.workspace = true
+sha2.workspace = true
+storage.workspace = true
+tabs.workspace = true
+tracing.workspace = true
+unicode-segmentation.workspace = true
+vault.workspace = true
+
+[features]
+# Only for `bench vault`: takes pages of this computer without encryption, because the tests
+# have no server with a certificate. Never in a package.
+http-for-tests = ["engine/http-for-tests", "vault/http-for-tests"]
+
+[lints]
+workspace = true

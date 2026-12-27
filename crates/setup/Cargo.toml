@@ -1,0 +1,60 @@
+[package]
+name = "setup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Installs and removes dash for one Windows account"
+
+[[bin]]
+name = "dash-setup"
+path = "src/main.rs"
+
+[[bin]]
+name = "dash-uninstall"
+path = "src/bin/uninstall.rs"
+
+# Shows every step for pictures, and tries what cannot be tried for real. Not in the package.
+[[bin]]
+name = "setup-pictures"
+path = "src/bin/pictures.rs"
+
+[dependencies]
+winreg = "0.56"
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_GdiPlus",
+    "Win32_Networking_WinHttp",
+    "Win32_Security_Cryptography",
+    "Win32_Security_Cryptography_Catalog",
+    "Win32_Security_Cryptography_Sip",
+    "Win32_Security_WinTrust",
+    "Win32_Storage_Compression",
+    "Win32_Storage_FileSystem",
+    "Win32_Storage_Xps",
+    "Win32_System_Com",
+    "Win32_System_Environment",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_Compression",
+] }
+embed-resource = "3.0.12"
+
+[lints]
+workspace = true

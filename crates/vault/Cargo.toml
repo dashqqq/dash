@@ -1,0 +1,26 @@
+[package]
+name = "vault"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+windows = { workspace = true, features = [
+    "Foundation",
+    "Security_Credentials_UI",
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_System_WinRT",
+] }
+windows-future.workspace = true
+
+[features]
+# Only for `bench vault`: takes pages of this computer without encryption, because the tests
+# have no server with a certificate. Never in a package.
+http-for-tests = []
+
+[lints]
+workspace = true
