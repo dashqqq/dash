@@ -365,6 +365,7 @@ impl BrowserWindow {
         self.tick_downloads(window, cx);
         self.look_at_pace(pulse.hour);
         self.look_at_captures();
+        self.tick_updates(window, cx);
         let effects = self.sleep.with_rules(|rules| self.tabs.tick(now, rules));
         if !effects.is_empty() {
             self.apply(effects, window, cx);

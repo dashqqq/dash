@@ -1867,6 +1867,26 @@ mod tests {
         }
     }
 
+    /// The sidebar with icons only is hardly wider than the companion.
+    #[test]
+    fn it_lives_in_a_very_narrow_place() {
+        let room = Room {
+            width: 40.,
+            tiny: true,
+            ..ROOM
+        };
+        for kind in Kind::ALL {
+            for seed in 0..4 {
+                let mut it = new(kind, seed);
+                it.tell(News::DownloadStarted, at(1.));
+                let (_, then) = run(&mut it, 1., 60., room);
+                it.tell(News::DownloadEnded(true), then);
+                run(&mut it, then.as_secs_f32(), 900., room);
+                assert!((SIDE..=40. - SIDE).contains(&it.x), "{kind:?} {}", it.x);
+            }
+        }
+    }
+
     #[test]
     fn important_things_come_first() {
         let mut it = new(Kind::Cat, 1);
@@ -1982,6 +2002,18 @@ mod tests {
         it.pointer(Some((-60., 15.)), at(9.));
         it.pointer(Some((60., 15.)), at(9.02));
         assert!(matches!(it.act, Act::Feel(Feeling::Fright, _)));
+    }
+
+    #[test]
+    fn a_pointer_that_left_and_comes_back_is_no_fright() {
+        let mut it = new(Kind::Cat, 5);
+        it.step(at(1.), ROOM);
+        it.pointer(Some((60., 15.)), at(1.));
+        it.pointer(None, at(1.1));
+        it.pointer(Some((5., 15.)), at(1.2));
+        assert!(matches!(it.act, Act::Feel(Feeling::Perk, _)));
+        it.pointer(None, at(1.3));
+        assert!(matches!(it.act, Act::Feel(Feeling::Perk, _)));
     }
 
     #[test]

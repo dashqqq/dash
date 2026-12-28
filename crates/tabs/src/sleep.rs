@@ -188,6 +188,11 @@ impl Tab {
         self.sleep.capture
     }
 
+    /// Whether it is known to hold a call, also one without a camera and a microphone.
+    pub fn has_call(&self) -> bool {
+        self.sleep.call || self.sleep.capture.is_any()
+    }
+
     /// Uses no processor time: suspended, or not loaded.
     pub fn is_asleep(&self) -> bool {
         match self.page {

@@ -13,8 +13,9 @@ use crate::{
     Action, address,
     commands::Command,
     companion::Kind,
-    controls::{main_button, quiet_button, text_button, title as page_title},
-    icons, motion,
+    controls::{icon, main_button, quiet_button, text_button, title as page_title},
+    icons,
+    motion::{self, surface},
     theme::{self, Look, Theme},
 };
 
@@ -296,14 +297,11 @@ impl BrowserWindow {
                 "Choose a look",
                 "You can change it at any time in Settings.",
             ),
-            _ if self.moving.nothing_found() => (
-                "Bring your bookmarks",
-                "From a file, now or later in Settings.",
+            (_, ADS) => (
+                "Block ads and trackers?",
+                "With uBlock Origin Lite, a free blocker by Raymond Hill and others.",
             ),
-            _ => (
-                "Choose your browser",
-                "dash brings your bookmarks, history and open tabs from it.",
-            ),
+            _ => self.moving.head(),
         };
         let inside = match (facts, step) {
             (true, _) => self.welcome_facts(theme).into_any_element(),
@@ -343,7 +341,14 @@ impl BrowserWindow {
                     .children(cards_in_rows(cards))
                     .into_any_element()
             }
-            _ => self.moving_view(theme, window, cx),
+            (_, ADS) => self.ads_choice(theme, window, cx).into_any_element(),
+            _ => div()
+                .flex()
+                .flex_col()
+                .gap(theme::SPACE_3)
+                .children(self.ads_state(theme))
+                .child(self.moving_view(theme, window, cx))
+                .into_any_element(),
         };
         let go = |to: usize| {
             move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
@@ -404,16 +409,23 @@ impl BrowserWindow {
                             .on_click(Self::on_click(cx, go(step.saturating_sub(1)))),
                     )
                 })
-                .child(if last && self.moving_offers() {
+                .child(if last && self.moving_waits() {
                     // Bringing it over is what this step is for.
-                    quiet_button("welcome-later", "Not now", theme)
-                        .on_click(Self::on_click(cx, end))
+                    text_button("welcome-later", "Skip", theme).on_click(Self::on_click(cx, end))
                 } else if last {
                     main_button("welcome-end", "Start browsing", theme)
                         .on_click(Self::on_click(cx, end))
                 } else {
-                    main_button("welcome-next", "Next", theme)
-                        .on_click(Self::on_click(cx, go(step + 1)))
+                    let next = go(step + 1);
+                    main_button("welcome-next", "Next", theme).on_click(Self::on_click(
+                        cx,
+                        move |this, window, cx| {
+                            if step == ADS {
+                                this.answer_ads(cx);
+                            }
+                            next(this, window, cx);
+                        },
+                    ))
                 })
             });
         let smooth = &self.library.welcome_scroll;
@@ -490,6 +502,8 @@ impl BrowserWindow {
                             .track_scroll(smooth.handle())
                             .flex()
                             .flex_col()
+                            // This list can be longer than the panel, and the bar lies over it.
+                            .when(step == STEPS - 1 && !facts, |list| list.pr(theme::SPACE_3))
                             .child(inside),
                     )
                     .child(smooth.bar(theme)),
@@ -497,6 +511,108 @@ impl BrowserWindow {
             .child(buttons)
             .child(notice)
             .into_any_element()
+    }
+
+    /// Whether to block ads. Nothing is downloaded before the user goes on from here.
+    fn ads_choice(
+        &self,
+        theme: &'static Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let card = |yes: bool, title: &'static str, about: &'static str| {
+            let on = self.choices.ads == yes;
+            let part = motion::to(
+                window,
+                ("ads", usize::from(yes)),
+                f32::from(on),
+                motion::MARK,
+            );
+            let sign = if yes {
+                icons::SHIELD
+            } else {
+                icons::SHIELD_OFF
+            };
+            div()
+                .id(if yes { "ads-yes" } else { "ads-no" })
+                .role(Role::RadioButton)
+                .aria_label(format!("{title}. {about}"))
+                .aria_selected(on)
+                .relative()
+                .w_full()
+                .p(theme::SPACE_3)
+                .flex()
+                .items_center()
+                .gap(theme::SPACE_3)
+                .rounded(theme.shape.large)
+                .tab_index(0)
+                .border_2()
+                .border_color(gpui::Rgba {
+                    a: part.clamp(0., 1.),
+                    ..theme.accent
+                })
+                .focus_visible(|card| card.border_color(theme.text))
+                .child(surface(theme.hover, theme.selected, theme.shape.large).grow(px(2.)))
+                .child(icon(sign, if on { theme.accent } else { theme.muted }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                        .child(div().text_color(theme.muted).child(about)),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.choices.ads = yes;
+                    cx.notify();
+                }))
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme::SPACE_2)
+            .child(card(
+                true,
+                "Yes, block them",
+                "\"Next\" downloads 9 MB from uBlock's official page on GitHub. dash checks that \
+                 it is exactly the file it was tested with.",
+            ))
+            .child(card(
+                false,
+                "No, leave pages as they are",
+                "You can turn it on at any time in Settings.",
+            ))
+            .child(
+                div()
+                    .pt(theme::SPACE_1)
+                    .text_size(theme::TEXT_SMALL)
+                    .text_color(theme.muted)
+                    .child(
+                        "github.com/uBlockOrigin/uBOL-home. Licence: GPL-3.0. It is not part of dash.",
+                    ),
+            )
+    }
+
+    /// What came of the answer, on the step after it.
+    fn ads_state(&self, theme: &'static Theme) -> Option<impl IntoElement> {
+        if !self.choices.ads_answered {
+            return None;
+        }
+        let words = match self.blocker.trouble() {
+            Some(trouble) => format!("Ad blocking is off. {trouble} You find it in Settings."),
+            None => format!("Ad blocking: {}", self.blocker.status()),
+        };
+        Some(
+            div()
+                .id("ads-state")
+                .role(Role::Status)
+                .aria_label(words.clone())
+                .flex()
+                .items_center()
+                .gap(theme::SPACE_2)
+                .text_color(theme.muted)
+                .child(icon(icons::SHIELD, theme.muted))
+                .child(div().flex_1().min_w_0().child(words)),
+        )
     }
 
     fn welcome_facts(&self, theme: &'static Theme) -> gpui::Div {
@@ -524,6 +640,11 @@ impl BrowserWindow {
                 "What stays here",
                 "History, bookmarks and cookies are only on this PC. dash has no servers.",
             ))
+            .child(point(
+                "New versions",
+                "Once a day dash looks for one on its page at GitHub, and sends nothing about you. \
+                 You can turn this off in Settings.",
+            ))
     }
 }
 
@@ -531,7 +652,9 @@ impl BrowserWindow {
 const LOOK_WORDS: Pixels = px(62.);
 
 /// How many first steps there are.
-const STEPS: usize = 3;
+const STEPS: usize = 4;
+/// Which of them asks about ads.
+const ADS: usize = 2;
 
 /// The panel of the first steps inside the page area.
 #[derive(Clone, Copy, Debug, PartialEq)]

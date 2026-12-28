@@ -400,6 +400,8 @@ impl BrowserWindow {
             // Tabs do not know when they visited what.
             Span::Since(_) | Span::Everything => self.tabs.forget_history(|_| true),
         }
+        // It has the history from before an update.
+        self.drop_safe_copy(cx);
         // The engine keeps its own list, and can only clear all of it.
         self.send(Action::Engine(EngineCommand::Clear(
             Data::History,

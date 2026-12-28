@@ -71,6 +71,7 @@ bench  (separate program; tests and measures dash from outside)
 - **netcheck**: finds out why a site does not load.
 - **markdown**: turns a page into Markdown.
 - **agent**: the bridge for "Agent mode".
+- **update**: which version is newer, who signed it, and what the setup and dash tell each other. Used by `app`, `ui` and `setup`.
 - **setup**: the installer and the uninstaller.
 - **bench**: measurement tools.
 

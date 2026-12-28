@@ -30,7 +30,7 @@ pub fn check(port: u16) -> Result<()> {
 
     dash.tell("test-focus on")?;
     let start = Instant::now();
-    let read = readings(&dash, 8);
+    let read = readings(&dash, 12);
     checks.push((
         "with focus: colors arrive",
         (read.len() >= 3).to_string(),
@@ -92,6 +92,24 @@ pub fn check(port: u16) -> Result<()> {
         format!("{read} {woke}"),
         "0 false",
     ));
+
+    // The window stays as it is while the user does not watch one of these.
+    for (kind, what) in [
+        (
+            "shorts",
+            "a short that plays under the pointer: colors read",
+        ),
+        ("link", "a large preview that is a link: colors read"),
+        ("named", "a player for previews: colors read"),
+        ("ad", "an ad in the player: colors read"),
+        ("tiny", "a tiny video: colors read"),
+        ("decoration", "a silent video as decoration: colors read"),
+        ("brief", "a video that is stopped at once: colors read"),
+    ] {
+        dash.tell(&format!("open {here}/unwatched/{kind}"))?;
+        let count = readings(&dash, 5).len();
+        checks.push((what, count.to_string(), "0"));
+    }
 
     // A video that this page may not look into.
     dash.tell(&format!("open {here}/foreign-video"))?;

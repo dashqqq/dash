@@ -24,11 +24,13 @@ mod pc;
 mod permissions;
 mod popup;
 mod settings;
+mod side;
 mod sleep;
 mod strip;
 mod tasks;
 mod transfers;
 mod trouble;
+mod updates;
 mod views;
 mod zoom;
 
@@ -80,7 +82,7 @@ use settings::Choices;
 use sleep::{Depth, Schedule, SleepChoices};
 use tasks::Tasks;
 
-pub use control::{Control, DownloadControl, LoginStep, MovingStep};
+pub use control::{Control, DownloadControl, LoginStep, MovingStep, UpdateStep};
 pub use logins::LoginPlace;
 pub use pc::Limit;
 pub use permissions::Answer;
@@ -114,6 +116,8 @@ pub struct Startup {
     /// Where Windows keeps downloads.
     pub downloads_folder: std::path::PathBuf,
     pub blocker: BlockerFiles,
+    /// `None` never looks for a new version.
+    pub updates: Option<crate::UpdatePlace>,
     /// Where to look for other browsers. `None` finds none.
     pub browsers: Option<movein::Places>,
     /// For the notes about unfinished downloads.
@@ -181,6 +185,8 @@ enum Notice {
     Graphics,
     /// Before the user's own "Sleep now".
     Sleep(TabId, Ask),
+    /// Another version of dash.
+    Update(updates::About),
     /// A page wants another program to open this.
     Program {
         tab: TabId,
@@ -282,6 +288,9 @@ pub struct BrowserWindow {
 
     /// As the user wants it, and as there is room for.
     chosen_layout: Layout,
+    side: side::Side,
+    /// How wide the sidebar is in this window, as it is now.
+    side_width: Pixels,
     layout: Layout,
     tab_scroll: ScrollHandle,
     tab_smooth: Smooth,
@@ -332,6 +341,7 @@ pub struct BrowserWindow {
     /// Counts the times that a page of dash itself came up.
     page_turn: u64,
     graphics: graphics::Graphics,
+    updates: updates::Updates,
     /// The way to a site, while the user looks into it.
     path: Option<path::Path>,
     logins: logins::Logins,
@@ -348,6 +358,18 @@ pub struct BrowserWindow {
     fullscreen_chosen: bool,
     fullscreen_applied: bool,
     _subscriptions: Vec<Subscription>,
+}
+
+/// Whether a page from the web is loaded as soon as the window is there. With only a new tab
+/// the engine stays off, as `PRIVACY.md` promises. If unsure, no.
+pub fn opens_a_page(saved: &Saved, urls: &[String]) -> bool {
+    if !urls.is_empty() {
+        return true;
+    }
+    let starts_new = saved.settings.get(settings::START).map(String::as_str) == Some("new-tab");
+    let session = &saved.session;
+    let first = session.tabs.get(session.active);
+    !starts_new && saved.crashes < CRASH_LIMIT && first.is_some_and(|tab| is_web(&tab.url))
 }
 
 impl BrowserWindow {
@@ -368,6 +390,7 @@ impl BrowserWindow {
             downloads_folder,
             notes,
             blocker,
+            updates: update_place,
             browsers,
             scratch,
             logins,
@@ -491,6 +514,9 @@ impl BrowserWindow {
             .collect();
         let chosen_layout =
             Layout::from_setting(saved.settings.get(LAYOUT_SETTING).map(String::as_str));
+        let side = |name: &str| saved.settings.get(name).map(String::as_str);
+        let side = side::Side::new(side(side::WIDTH_SETTING), side(side::SLIM_SETTING));
+        let width = window.viewport_size().width;
         let zooms = saved.settings.get(zoom::ZOOMS);
         let zooms = zooms.map_or_else(Default::default, |text| zoom::Zooms::read(text));
         let mut this = Self {
@@ -550,7 +576,9 @@ impl BrowserWindow {
             started: Instant::now(),
             test_focus: None,
             chosen_layout,
-            layout: chosen_layout.fitting(window.viewport_size().width),
+            layout: chosen_layout.fitting(width, &side),
+            side_width: side.width_in(width),
+            side,
             tab_smooth: Smooth::over(tab_scroll.clone()),
             strip_smooth: Smooth::along(tab_scroll.clone()),
             tab_scroll,
@@ -582,6 +610,7 @@ impl BrowserWindow {
             ghosts: Vec::new(),
             page_turn: 0,
             graphics: graphics::Graphics::new(&saved.settings),
+            updates: updates::Updates::new(update_place.as_ref(), &saved.settings),
             path: None,
             logins: logins::Logins::new(logins, &saved.settings),
             moving: moving::Moving::new(browsers.filter(|_| !private), scratch),
@@ -623,7 +652,7 @@ impl BrowserWindow {
         this.color_frame(window);
         let mut session = saved.session;
         // After a crash the tabs are the user's only way back to them.
-        let again = this.starts_again();
+        let again = this.starts_again() || update_place.is_some_and(|it| it.is_first);
         if this.choices.new_tab && !again && saved.crashes == 0 && saved.mishap.is_none() {
             session.keep_pinned();
         }
@@ -652,6 +681,7 @@ impl BrowserWindow {
             let commands = this.downloads.fill();
             this.command_downloads(commands);
         }
+        this.begin_updates();
         this.load_bookmarks(window, cx);
         this.load_sites(cx);
         this.start_blocking();
@@ -866,6 +896,11 @@ impl BrowserWindow {
                 }
                 // It comes every two seconds, and nothing of it can be seen.
                 return;
+            }
+            EngineEvent::VideoBegan(id) => {
+                if self.tabs.active().id == TabId(id.0) {
+                    self.find_film(TabId(id.0));
+                }
             }
             EngineEvent::VideoChanged(id, plays) => {
                 self.video_changed(TabId(id.0), plays, window, cx);
@@ -1150,8 +1185,13 @@ impl BrowserWindow {
 
     fn page_crashed(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         self.live.remove(&id);
-        self.closing.remove(&id);
+        let closing = self.closing.remove(&id);
         self.permissions.forget(id);
+        if closing.is_some_and(|it| !it.is_asking()) {
+            // Nobody is left to say yes, and the user wants it gone.
+            self.close_now(id, window, cx);
+            return;
+        }
         let effects = self.tabs.page_crashed(id);
         self.apply(effects, window, cx);
         if self.tabs.active().id == id {
@@ -1161,10 +1201,13 @@ impl BrowserWindow {
 
     fn engine_failed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.live.clear();
-        self.closing.clear();
+        let closing = std::mem::take(&mut self.closing);
         self.downloads_failed();
         self.permissions = Permissions::default_waiting(std::mem::take(&mut self.permissions));
         self.tabs.engine_crashed();
+        for (id, _) in closing.into_iter().filter(|(_, it)| !it.is_asking()) {
+            self.close_now(id, window, cx);
+        }
         self.tell_news(crate::companion::News::DownloadsLost, window, cx);
         self.start_blocking();
         self.take_focus(window, cx);
@@ -1678,6 +1721,7 @@ impl BrowserWindow {
                 self.switch_companion(self.company.it.is_none(), window, cx);
             }
             Command::SwitchGlow => self.switch_glow(self.glow.is_none(), window, cx),
+            Command::SwitchSidebar => self.switch_slim(window, cx),
             Command::SwitchLayout => {
                 self.chosen_layout = self.chosen_layout.other();
                 self.save_setting(LAYOUT_SETTING, self.chosen_layout.setting());
@@ -2111,6 +2155,7 @@ impl BrowserWindow {
                 self.focus_page(window, cx);
             }
             Notice::Graphics if accepted => self.show_graphics(window, cx),
+            Notice::Update(about) => self.answer_update(about, accepted, window, cx),
             Notice::Sleep(id, ask) if accepted && ask != Ask::Both => {
                 self.put_to_sleep(id, true, window, cx);
             }

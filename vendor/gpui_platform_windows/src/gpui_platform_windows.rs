@@ -27,6 +27,7 @@ pub(crate) use dispatcher::*;
 pub(crate) use display::*;
 pub(crate) use events::*;
 pub(crate) use keyboard::*;
+pub use events::pretend_pointer;
 pub use platform::start_next_prompt_in;
 #[cfg(feature = "d3d11")]
 pub use gpui_renderer_d3d11::paint_everything;

@@ -20,7 +20,7 @@ use gpui::{
 use tabs::TabId;
 use ui::{
     AgentWindow, Answer, BrowserEvent, Control, DownloadControl, LoginStep, MovingStep,
-    SystemColors, until_free,
+    SystemColors, UpdateStep, until_free,
 };
 
 use crate::{messages, native, windows::Windows};
@@ -77,8 +77,12 @@ enum Line {
     Notice,
     /// Paints all of the window again, for a comparison.
     Repaint,
+    /// The pointer is where the test says, whatever Windows says about the real one.
+    Pointer(bool),
     /// What draws the pages.
     Graphics,
+    /// How it stands with new versions.
+    Updates,
     /// How the tabs are drawn.
     Tabs,
     /// The size of the window, or `None` to maximize it or put it back.
@@ -110,6 +114,7 @@ fn parse(line: &str) -> Option<Line> {
         "back" => Control::Back,
         "forward" => Control::Forward,
         "layout" => Control::SwitchLayout,
+        "sidebar" => Control::SwitchSidebar,
         "devices" => Control::AnswerDevices(match word()? {
             "once" => Answer::Once,
             "on" => Answer::Always,
@@ -124,6 +129,7 @@ fn parse(line: &str) -> Option<Line> {
         "block" => Control::Block(on(word())?),
         "block-here" => Control::BlockHere(on(word())?),
         "blocker-file" => Control::BlockerFile(text?),
+        "blocker-address" => Control::BlockerAddress(word()?.to_owned()),
         "blocker-from" => Control::BlockerFrom(word()?.to_owned()),
         "reset-permissions" => Control::ResetPermissions,
         "leave" => Control::AnswerLeave(on(word())?),
@@ -186,6 +192,15 @@ fn parse(line: &str) -> Option<Line> {
         "engine" => Control::Engine(word()?.parse().ok()?),
         "graphics-card" => Control::GraphicsCard(on(word())?),
         "restart" => Control::Restart,
+        "update" => Control::Update(match word()? {
+            "check" => UpdateStep::Check,
+            "get" => UpdateStep::Get,
+            "yes" => UpdateStep::Answer(true),
+            "no" => UpdateStep::Answer(false),
+            "on" => UpdateStep::Look(true),
+            "off" => UpdateStep::Look(false),
+            days => UpdateStep::Later(days.parse().ok()?),
+        }),
         "start-new-tab" => Control::StartWithNewTab(on(word())?),
         "download-folder" => Control::DownloadFolder(text?),
         "delete-data" => Control::DeleteData(match word()? {
@@ -214,7 +229,9 @@ fn parse(line: &str) -> Option<Line> {
         "notice" => return Some(Line::Notice),
         "tabs" => return Some(Line::Tabs),
         "graphics" => return Some(Line::Graphics),
+        "updates" => return Some(Line::Updates),
         "test-repaint" => return Some(Line::Repaint),
+        "test-pointer" => return Some(Line::Pointer(on(word())?)),
         "maximize" => return Some(Line::Resize(None)),
         "resize" => {
             let size = (word()?.parse().ok()?, word()?.parse().ok()?);
@@ -439,6 +456,7 @@ pub fn listen(windows: Windows, cx: &AsyncApp) {
                         say(&format!("is {text}"));
                     }
                 }
+                Some(Line::Pointer(on)) => gpui_platform_windows::pretend_pointer(on),
                 Some(Line::Repaint) => {
                     gpui_platform_windows::paint_everything();
                     let _ = window.update(cx, |_, window, _| window.refresh());
@@ -446,6 +464,11 @@ pub fn listen(windows: Windows, cx: &AsyncApp) {
                 Some(Line::Graphics) => {
                     if let Ok(text) = window.update(cx, |view, _, _| view.describe_graphics()) {
                         say(&text);
+                    }
+                }
+                Some(Line::Updates) => {
+                    if let Ok(text) = window.update(cx, |view, _, _| view.describe_updates()) {
+                        say(&format!("updates {text}"));
                     }
                 }
                 Some(Line::Notice) => {

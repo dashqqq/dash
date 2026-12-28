@@ -28,6 +28,8 @@ const KINDS: [&str; 4] = ["Bookmarks", "History", "Search", "Open tabs"];
 
 /// One read profile, before anything is stored.
 pub(super) struct Offer {
+    /// To look again, after the user has closed that browser.
+    source: Option<Source>,
     name: String,
     found: Found,
     wants: [bool; 4],
@@ -36,7 +38,16 @@ pub(super) struct Offer {
 pub(super) struct Outcome {
     name: String,
     /// What came of each that was wanted, and whether it is there.
-    results: Vec<(&'static str, String, bool)>,
+    results: Vec<(&'static str, String, Came)>,
+}
+
+/// What became of one kind.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Came {
+    Yes,
+    /// There was nothing, or the user did not want it.
+    NotAsked,
+    No,
 }
 
 #[derive(Default)]
@@ -136,13 +147,35 @@ fn month(seconds: i64) -> String {
 
 fn trouble(trouble: Trouble, name: &str) -> String {
     match trouble {
-        Trouble::InUse => format!("{name} is using them. Close it and look again."),
+        Trouble::InUse => format!("Locked, because {name} is still open"),
         Trouble::Unknown => "Kept in a way that dash cannot read.".into(),
     }
 }
 
 /// Folders do not count.
 impl Moving {
+    /// The head of its step in the welcome.
+    pub fn head(&self) -> (&'static str, &'static str) {
+        match self.stage {
+            _ if self.nothing_found() => (
+                "Bring your bookmarks",
+                "From a file, now or later in Settings.",
+            ),
+            Stage::Offered(_) => (
+                "What should come along?",
+                "What is switched on comes to dash.",
+            ),
+            Stage::Done(_) => (
+                "What came along",
+                "You can bring more at any time in Settings.",
+            ),
+            _ => (
+                "Choose your browser",
+                "dash brings your bookmarks, history and open tabs from it.",
+            ),
+        }
+    }
+
     /// It has looked, and there is no other browser.
     pub fn nothing_found(&self) -> bool {
         self.sources.as_ref().is_some_and(Vec::is_empty)
@@ -165,12 +198,53 @@ fn links(bookmarks: &[Bookmark]) -> usize {
 impl Offer {
     fn new(name: String, found: Found) -> Self {
         let mut offer = Self {
+            source: None,
             name,
             found,
             wants: [false; 4],
         };
         offer.wants = std::array::from_fn(|index| offer.about(index).1);
         offer
+    }
+
+    /// Why a kind cannot be read.
+    fn trouble(&self, index: usize) -> Option<Trouble> {
+        let found = &self.found;
+        match index {
+            0 => found.bookmarks.as_ref().err(),
+            1 => found.history.as_ref().err(),
+            2 => found.engine.as_ref().err(),
+            _ => found.tabs.as_ref().err(),
+        }
+        .copied()
+    }
+
+    /// The kinds that the other browser does not let go of, for a sentence.
+    fn locked(&self) -> Option<String> {
+        let kinds = KINDS.iter().enumerate();
+        let kinds = kinds.filter(|(index, _)| self.trouble(*index) == Some(Trouble::InUse));
+        let kinds: Vec<_> = kinds.map(|(_, kind)| kind.to_lowercase()).collect();
+        let (last, more) = kinds.split_last()?;
+        Some(match more {
+            [] => last.clone(),
+            _ => format!("{} and {last}", more.join(", ")),
+        })
+    }
+
+    /// What to say at the end about the kinds that do not come.
+    fn left_out(&self, index: usize) -> Option<(&'static str, String, Came)> {
+        let (about, can) = self.about(index);
+        let kind = KINDS[index];
+        match self.trouble(index) {
+            _ if self.wants[index] => None,
+            Some(Trouble::InUse) => {
+                let words = format!("Did not come: {} was still open", self.name);
+                Some((kind, words, Came::No))
+            }
+            Some(Trouble::Unknown) => Some((kind, format!("Did not come. {about}"), Came::No)),
+            None if can => Some((kind, "Left out, as you chose".into(), Came::NotAsked)),
+            None => Some((kind, about, Came::NotAsked)),
+        }
     }
 
     /// The address of the search, if dash can use it.
@@ -280,11 +354,25 @@ impl BrowserWindow {
         let Some(source) = sources.get(index).cloned() else {
             return;
         };
+        self.read_source(source, window, cx);
+    }
+
+    /// The user has closed the other browser, or says so.
+    fn read_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Stage::Offered(offer) = &self.moving.stage
+            && let Some(source) = offer.source.clone()
+        {
+            self.read_source(source, window, cx);
+        }
+    }
+
+    fn read_source(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
         let name = source.browser.name().to_owned();
         self.moving.stage = Stage::Reading(name.clone());
         self.moving.turn += 1;
         let turn = self.moving.turn;
         let scratch = self.moving.scratch.clone();
+        let again = source.clone();
         let read = cx.background_spawn(async move { movein::read(&source, &scratch) });
         cx.spawn_in(window, async move |this, cx| {
             let found = read.await;
@@ -303,7 +391,8 @@ impl BrowserWindow {
                         tabs: Err(Trouble::Unknown),
                     }
                 });
-                let offer = Offer::new(name, found);
+                let mut offer = Offer::new(name, found);
+                offer.source = Some(again);
                 let about: Vec<_> = (0..KINDS.len()).map(|it| offer.about(it).0).collect();
                 cx.emit(BrowserEvent::BroughtOver(format!(
                     "offered {}",
@@ -326,7 +415,12 @@ impl BrowserWindow {
             return;
         };
         let engine = offer.engine();
-        let Offer { name, found, wants } = *offer;
+        let left_out: Vec<_> = (0..KINDS.len())
+            .filter_map(|it| offer.left_out(it))
+            .collect();
+        let Offer {
+            name, found, wants, ..
+        } = *offer;
         self.moving.stage = Stage::Working(name.clone(), KINDS[0], 0.);
         self.tell_news(News::DownloadStarted, window, cx);
         let store = self.store.clone();
@@ -345,8 +439,8 @@ impl BrowserWindow {
                         .move_bookmarks(id, folder.clone(), to_store(list))
                         .await;
                     results.push(match stored {
-                        Ok(brought) => (KINDS[0], bookmarks_came(brought, &folder), true),
-                        Err(_) => (KINDS[0], "They could not be stored.".into(), false),
+                        Ok(brought) => (KINDS[0], bookmarks_came(brought, &folder), Came::Yes),
+                        Err(_) => (KINDS[0], "They could not be stored.".into(), Came::No),
                     });
                 }
                 if let (true, Ok(pages)) = (wants[1], found.history) {
@@ -370,23 +464,23 @@ impl BrowserWindow {
                         });
                     }
                     results.push(match (whole, new) {
-                        (true, 0) => (KINDS[1], "All of it was here already".into(), true),
-                        (true, _) => (KINDS[1], count(new, "page", "pages"), true),
-                        _ => (KINDS[1], "Not all of it could be stored.".into(), false),
+                        (true, 0) => (KINDS[1], "All of it was here already".into(), Came::Yes),
+                        (true, _) => (KINDS[1], count(new, "page", "pages"), Came::Yes),
+                        _ => (KINDS[1], "Not all of it could be stored.".into(), Came::No),
                     });
                 }
             }
             until_free(cx.window_handle(), cx).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if begun.is_err() {
-                    results.push(("Nothing", "dash could not store anything.".into(), false));
+                    results.push(("Nothing", "dash could not store anything.".into(), Came::No));
                 } else {
                     if let (true, Some(engine)) = (wants[2], engine) {
                         let before = this.choices.engine.address().to_owned();
                         let brought = format!("{}, as in {name}", engine.name());
                         done.engine = Some((before, engine.address().to_owned()));
                         this.use_engine(engine, cx);
-                        results.push((KINDS[2], brought, true));
+                        results.push((KINDS[2], brought, Came::Yes));
                     }
                     if let (true, Ok(tabs)) = (wants[3], found.tabs) {
                         let mut saved = Vec::new();
@@ -399,10 +493,14 @@ impl BrowserWindow {
                                 ..SavedTab::default()
                             });
                         }
-                        results.push((KINDS[3], count(saved.len(), "tab", "tabs"), true));
+                        results.push((KINDS[3], count(saved.len(), "tab", "tabs"), Came::Yes));
                         this.tabs.add_unloaded(saved);
                         this.tabs_changed(window, cx);
                     }
+                    results.extend(left_out);
+                    // In the order of the list that the user has just seen.
+                    let place = |kind| KINDS.iter().position(|it| *it == kind);
+                    results.sort_by_key(|(kind, ..)| place(*kind));
                     this.store.note_move(done.clone());
                     this.moving.last = Some(done);
                 }
@@ -414,7 +512,7 @@ impl BrowserWindow {
                     "done {}",
                     lines.join(" | ")
                 )));
-                let ok = results.iter().all(|(_, _, ok)| *ok);
+                let ok = results.iter().all(|(_, _, came)| *came != Came::No);
                 this.tell_news(News::DownloadEnded(ok), window, cx);
                 this.moving.stage = Stage::Done(Outcome { name, results });
                 this.load_bookmarks(window, cx);
@@ -487,9 +585,11 @@ impl BrowserWindow {
         cx.notify();
     }
 
-    /// Something waits for the user's yes.
-    pub(super) fn moving_offers(&self) -> bool {
-        matches!(self.moving.stage, Stage::Offered(_))
+    /// Whether there is still something to bring, so that not doing it is a choice.
+    pub(super) fn moving_waits(&self) -> bool {
+        let choose = matches!(self.moving.stage, Stage::Choose);
+        matches!(self.moving.stage, Stage::Reading(_) | Stage::Offered(_))
+            || choose && !self.moving.nothing_found()
     }
 
     // How it looks
@@ -656,11 +756,68 @@ impl BrowserWindow {
                 })
                 .collect();
         let any = offer.wants.contains(&true);
+        let locked = offer.locked();
+        let name = offer.name.clone();
+        let bring = any.then(|| {
+            match &locked {
+                Some(kinds) => {
+                    text_button("bring", format!("Bring the rest without {kinds}"), theme)
+                }
+                None => main_button("bring", "Bring over", theme),
+            }
+            .on_click(Self::on_click(cx, |this, window, cx| {
+                this.bring_over(window, cx);
+            }))
+        });
+        let (rest, bring) = match locked.is_some() {
+            true => (bring, None),
+            false => (None, bring),
+        };
+        let again = main_button("read-again", "Try again", theme)
+            .on_click(Self::on_click(cx, |this, window, cx| {
+                this.read_again(window, cx)
+            }));
+        let warning = locked.is_some().then(|| {
+            let head = format!("{name} is still open. Close it, then try again.");
+            let about = format!(
+                "After you close its window, {name} can keep running next to the clock. Then \
+                 right-click its icon there and choose \"Exit\". dash never closes it for you."
+            );
+            div()
+                .id("browser-open")
+                .role(Role::Alert)
+                .aria_label(format!("{head} {about}"))
+                .w_full()
+                .p(theme::SPACE_3)
+                .flex()
+                .gap(theme::SPACE_3)
+                .rounded(theme.shape.radius)
+                .bg(theme.hover)
+                .child(icon(icons::WARNING, theme.warning))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(head))
+                        .child(div().text_color(theme.muted).child(about))
+                        // Here, and not below the list, where one would have to scroll to them.
+                        .child(
+                            div()
+                                .pt(theme::SPACE_3)
+                                .flex()
+                                .flex_wrap()
+                                .gap(theme::SPACE_2)
+                                .child(again)
+                                .children(rest),
+                        ),
+                )
+        });
         div()
             .w_full()
             .flex()
             .flex_col()
             .gap(theme::SPACE_2)
+            .children(warning)
             .child(div().children(rows))
             .child(div().text_color(theme.muted).child(format!(
                 "dash only reads. Nothing changes in {}.",
@@ -669,12 +826,9 @@ impl BrowserWindow {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap(theme::SPACE_2)
-                    .when(any, |row| {
-                        row.child(main_button("bring", "Bring over", theme).on_click(
-                            Self::on_click(cx, |this, window, cx| this.bring_over(window, cx)),
-                        ))
-                    })
+                    .children(bring)
                     .child(
                         text_button("other-browser", "Another browser", theme).on_click(
                             Self::on_click(cx, |this, window, cx| {
@@ -695,20 +849,21 @@ impl BrowserWindow {
         let rows: Vec<_> = outcome
             .results
             .iter()
-            .map(|(kind, result, ok)| {
-                let (sign, color) = match ok {
-                    true => (icons::CHECK, theme.accent),
-                    false => (icons::WARNING, theme.warning),
+            .map(|(kind, result, came)| {
+                let sign = match came {
+                    Came::Yes => Some((icons::CHECK, theme.accent)),
+                    Came::NotAsked => None,
+                    Came::No => Some((icons::WARNING, theme.warning)),
                 };
-                super::settings::row(*kind, result.clone(), theme).child(icon(sign, color))
+                super::settings::row(*kind, result.clone(), theme)
+                    .children(sign.map(|(sign, color)| icon(sign, color)))
             })
             .collect();
-        let words = format!("Everything from {} is here", outcome.name);
-        let whole = outcome.results.iter().all(|(_, _, ok)| *ok);
-        let words = if whole {
-            words
-        } else {
-            format!("Not everything came from {}", outcome.name)
+        let some = |what: Came| outcome.results.iter().any(|(_, _, came)| *came == what);
+        let words = match (some(Came::No), some(Came::NotAsked)) {
+            (true, _) => format!("Not everything came from {}", outcome.name),
+            (_, true) => format!("What you chose from {} is here", outcome.name),
+            _ => format!("Everything from {} is here", outcome.name),
         };
         div()
             .id("moved")
@@ -850,7 +1005,15 @@ mod tests {
         );
         assert_eq!(offer.wants, [false, true, false, false]);
         assert_eq!(offer.about(1).0, "1 page since January 2024");
-        assert!(offer.about(3).0.starts_with("Edge is using them"));
+        assert_eq!(offer.about(3).0, "Locked, because Edge is still open");
+        assert_eq!(offer.locked().as_deref(), Some("open tabs"));
+        // Neither the locked tabs nor what the user left out are passed over in silence.
+        let out = |it| offer.left_out(it);
+        assert_eq!(out(0).unwrap().2, Came::NotAsked);
+        assert_eq!(out(1), None);
+        let (kind, words, came) = out(3).unwrap();
+        assert_eq!((kind, came), ("Open tabs", Came::No));
+        assert_eq!(words, "Did not come: Edge was still open");
     }
 
     #[test]

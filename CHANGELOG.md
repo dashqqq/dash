@@ -1,5 +1,25 @@
 # Changes
 
+## 0.1.0-beta.2
+
+Already have dash? Just start the new setup. Everything stays.
+
+- **Updates:** dash looks on its page at GitHub for a new version, at most once a day, says so, and installs it when you agree. Every update is signed; dash refuses unsigned, changed and older ones. You can turn it off
+- **The setup updates with one button.** It closes dash the normal way, makes a safe copy of your data first, and brings the old version back if the new one doesn't start
+- **Moving in:** if Chrome, Edge or Opera is still open, dash says so, and offers to try again or to bring the rest without the open tabs. It always says what came and what did not. The step can be skipped
+- The first steps ask about ad blocking
+- **The sidebar** can be resized at its edge, and be narrow with icons only: its button, or Ctrl+Shift+B
+- The video glow follows only a video that you really watch, not previews, ads or tiny ones, and changes softly
+- Web pages from last time, and links, come about a tenth of a second sooner
+
+### Fixed
+
+- **Security, in dash.exe of beta.1:** a false Windows library in the same folder could run together with dash, for example one that a page had put into Downloads beside the portable dash.exe. dash and the setup now load only what Windows itself protects until it is told to take libraries from its own folder alone
+- A tab stayed open when its page crashed while it was being closed
+- After "Use the graphics card for websites" the new dash kept handles of the old one
+- The companion was sometimes startled when the pointer only left the window
+- "Memory and games" in Settings moved a second time after it was open
+
 ## 0.1.0-beta.1 (27 December 2026)
 
 The first public test version.

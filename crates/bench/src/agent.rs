@@ -1051,13 +1051,15 @@ fn user() -> Result<Checks> {
 /// WebSocket, WebTransport and WebRTC, from everywhere in a page.
 fn quiet_lines() -> Result<Checks> {
     let mut checks = Checks::new();
-    // Windows keeps some ports for itself, and others for each of the two kinds.
+    // Windows keeps some ports for itself, a hundred in a row, and others for each of the two kinds.
     let both = || -> Result<_> {
         let drops = std::net::UdpSocket::bind("127.0.0.1:0")?;
         let port = drops.local_addr()?.port();
         Ok((drops, TcpListener::bind(("127.0.0.1", port))?, port))
     };
-    let (drops, calls, port) = (0..20).find_map(|_| both().ok()).context("no free port")?;
+    let (drops, calls, port) = (0..2000)
+        .find_map(|_| both().ok())
+        .context("no free port")?;
     drops.set_nonblocking(true)?;
     calls.set_nonblocking(true)?;
     let site = Site::new(port)?;

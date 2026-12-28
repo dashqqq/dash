@@ -1,5 +1,9 @@
 // Changed by the dash project: see DASH-CHANGES.md.
-use std::{cell::Cell, rc::Rc, sync::atomic::Ordering};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use anyhow::Context as _;
 use gpui_util::ResultExt;
@@ -31,6 +35,15 @@ pub(crate) const WM_GPUI_KEYBOARD_LAYOUT_CHANGED: u32 = WM_GPUI_FORCE_UPDATE_WIN
 pub(crate) const WM_GPUI_GPU_DEVICE_LOST: u32 = WM_GPUI_KEYBOARD_LAYOUT_CHANGED + 1;
 pub(crate) const WM_GPUI_DISPLAYS_CHANGED: u32 = WM_GPUI_GPU_DEVICE_LOST + 1;
 pub(crate) const WM_GPUI_PRESENTABILITY_CHANGED: u32 = WM_GPUI_DISPLAYS_CHANGED + 1;
+
+/// dash: see `pretend_pointer`.
+static PRETENDED: AtomicBool = AtomicBool::new(false);
+
+/// dash: only for tests. They send movements without a real pointer, and Windows answers each
+/// with "it has left", because the real one is elsewhere.
+pub fn pretend_pointer(on: bool) {
+    PRETENDED.store(on, Ordering::Relaxed);
+}
 
 const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
 
@@ -447,6 +460,10 @@ impl WindowsWindowInner {
     }
 
     fn handle_mouse_leave_msg(&self, handle: HWND, wparam: WPARAM) -> Option<isize> {
+        // dash: see `pretend_pointer`.
+        if wparam.0 == 0 && PRETENDED.load(Ordering::Relaxed) {
+            return Some(0);
+        }
         self.state.hovered.set(false);
         self.forget_pointer(handle, wparam);
         // The next window's `WM_SETCURSOR` picks its own cursor, so we just clear

@@ -30,6 +30,7 @@ icons! {
     BACK = r#"<path d="M13 8H3.5M7.5 3.8 3.3 8l4.2 4.2"/>"#;
     FORWARD = r#"<path d="M3 8h9.5M8.5 3.8 12.7 8l-4.2 4.2"/>"#;
     RELOAD = r#"<path d="M12.9 9.3A5 5 0 1 1 12.4 5.6M12.8 2.8v3.1H9.7"/>"#;
+    SIDEBAR = r#"<rect x="2.4" y="3.2" width="11.2" height="9.6" rx="1.8"/><path d="M6.3 3.2v9.6"/>"#;
     STOP = r#"<path d="M4 4l8 8M12 4l-8 8"/>"#;
     CLOSE = r#"<path d="M5 5l6 6M11 5l-6 6"/>"#;
     PLUS = r#"<path d="M8 3.5v9M3.5 8h9"/>"#;

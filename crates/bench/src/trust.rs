@@ -9,6 +9,16 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, ensure};
+use windows::{
+    Win32::{
+        Foundation::{
+            CompareObjectHandles, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE,
+            HANDLE_FLAG_INHERIT, SetHandleInformation,
+        },
+        System::Threading::{CreateEventW, GetCurrentProcess, OpenProcess, PROCESS_DUP_HANDLE},
+    },
+    core::Owned,
+};
 
 use crate::{
     Profile,
@@ -121,9 +131,38 @@ fn to_graphics(test: &mut Test, hand: &Hand) -> Result<()> {
     Ok(())
 }
 
+/// Whether that process has what this one has under the same number.
+fn has_the_same(process: u32, mine: HANDLE) -> Result<bool> {
+    // SAFETY: Only copies a handle to this process, where it is owned at once.
+    unsafe {
+        let other = Owned::new(OpenProcess(PROCESS_DUP_HANDLE, false, process)?);
+        let mut copy = HANDLE::default();
+        let own = GetCurrentProcess();
+        let there = DuplicateHandle(
+            *other,
+            mine,
+            own,
+            &mut copy,
+            0,
+            false,
+            DUPLICATE_SAME_ACCESS,
+        );
+        if there.is_err() {
+            return Ok(false);
+        }
+        let copy = Owned::new(copy);
+        Ok(CompareObjectHandles(*copy, mine).as_bool())
+    }
+}
+
 /// It counts after a restart, which brings all tabs back and loses no other option.
 fn graphics(port: u16) -> Result<Checks> {
     let home = Profile::new()?;
+    // Something that a library left open, and that every program started from there gets.
+    // SAFETY: An event without a name, owned at once.
+    let stray = unsafe { Owned::new(CreateEventW(None, false, false, None)?) };
+    // SAFETY: The handle is open.
+    unsafe { SetHandleInformation(*stray, HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT)? };
     let mut checks = Checks::new();
     let folder = home.0.join("downloads").display().to_string();
     let more = ["--fake-devices", "--downloads", &folder];
@@ -147,7 +186,11 @@ fn graphics(port: u16) -> Result<Checks> {
     hand.press(CARD)?;
     checks.push(("turned off", card(&mut test)?, "card false true used"));
 
+    let had = has_the_same(hand.process(), *stray)?;
     let mut hand = press_restart(&mut test, &mut hand)?;
+    checks.push(("the first one has a stray handle", had.to_string(), "true"));
+    let has = has_the_same(hand.process(), *stray)?;
+    checks.push(("the next one does not get it", has.to_string(), "false"));
     let back = hand.look("tab:Article")?.is_some() && hand.look("tab:drawn")?.is_some();
     checks.push(("all pages are back", back.to_string(), "true"));
     test.tell("open HERE/drawn")?;

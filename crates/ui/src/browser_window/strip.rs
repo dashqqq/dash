@@ -356,7 +356,10 @@ impl BrowserWindow {
         let sounds = tab.muted || self.live.get(&id).is_some_and(|live| live.playing);
         let beside = theme::SPACE_2 * 2. + theme::ICON + px(5.);
         let beside = beside + if sounds { theme::SMALL_CONTROL } else { px(0.) };
-        let named = self.layout == Layout::Vertical || self.strip_width(id, window).1;
+        let named = match self.layout {
+            Layout::Vertical => !self.is_slim(),
+            Layout::Horizontal => self.strip_width(id, window).1,
+        };
         if named
             && captures.is_none()
             && !tab.pinned
@@ -366,7 +369,7 @@ impl BrowserWindow {
             return;
         }
         let at = match self.layout {
-            Layout::Vertical => point(theme::SIDEBAR_WIDTH - px(2.), place.top()),
+            Layout::Vertical => point(self.side_width - px(2.), place.top()),
             Layout::Horizontal => {
                 // A tab that is partly scrolled away begins where the row does.
                 let left = place.left().max(self.tab_scroll.bounds().left());

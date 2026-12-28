@@ -41,6 +41,8 @@ pub(super) const ADDRESS_RIGHT: Pixels = px(80.);
 
 /// How much of its icon a sleeping tab keeps.
 const ASLEEP: f32 = 0.45;
+/// One line about a new version.
+const UPDATE_LINE: Pixels = px(20.);
 const PULSE_STEP: Duration = Duration::from_millis(33);
 
 /// A tab being dragged, and what follows the pointer.
@@ -309,7 +311,7 @@ impl BrowserWindow {
             _ => None,
         };
         let (wide, has_name) = self.strip_width(id, window);
-        let is_small = !grouped && !tab.pinned && !has_name;
+        let is_small = !tab.pinned && if grouped { self.is_slim() } else { !has_name };
         let high = match (grouped, self.is_low(tab)) {
             (true, false) => theme::TAB_AWAKE,
             (true, true) => theme::TAB_ASLEEP,
@@ -443,7 +445,10 @@ impl BrowserWindow {
             return place(row.w(theme::PINNED_TAB).flex_none().justify_center());
         }
         if is_small {
-            return place(row.w(wide).flex_none().justify_center());
+            return place(match self.layout {
+                Layout::Vertical => row.w_full().flex_none().justify_center(),
+                Layout::Horizontal => row.w(wide).flex_none().justify_center(),
+            });
         }
 
         let saved = tab.saved_mb().filter(|_| asleep && grouped).map(|mb| {
@@ -529,17 +534,35 @@ impl BrowserWindow {
                 .top(place.top())
                 .w(place.size.width)
                 .h(place.size.height)
-                .pl(theme::SPACE_6)
                 .flex()
                 .items_center()
                 .rounded(theme.shape.radius)
                 .opacity((1. - gone) * (1. - gone))
                 .bg(theme.hover)
-                .truncate()
-                .child(ghost.label.clone())
+                .when(!self.is_slim(), |ghost_of| {
+                    let label = ghost.label.clone();
+                    ghost_of.pl(theme::SPACE_6).truncate().child(label)
+                })
                 .into_any_element()
         });
         ghosts.collect()
+    }
+
+    fn slim_button(
+        slim: bool,
+        theme: &'static Theme,
+        cx: &mut Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let label = if slim {
+            "Show the names of tabs"
+        } else {
+            "Show icons only"
+        };
+        icon_button("sidebar-width", icons::SIDEBAR, label, theme)
+            .occlude()
+            .on_click(Self::on_click(cx, |this, window, cx| {
+                this.run(Command::SwitchSidebar, window, cx);
+            }))
     }
 
     fn new_tab_button(theme: &'static Theme, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
@@ -570,21 +593,47 @@ impl BrowserWindow {
         // Tabs that were never measured are left out of the total.
         let saved: u32 = asleep().filter_map(Tab::saved_mb).sum();
         let count = asleep().count();
-        let total = format!("~{saved} MB saved");
+        let slim = self.is_slim();
+        let total = match (slim, saved) {
+            // In the width of an icon.
+            (true, 1000..) => format!("{:.1} GB", f64::from(saved) / 1024.),
+            (true, _) => format!("{saved} MB"),
+            _ => format!("~{saved} MB saved"),
+        };
         div()
             .id("asleep")
             .role(Role::Group)
             .aria_label(format!("{count} asleep, about {saved} MB saved"))
             .flex()
             .flex_none()
-            .justify_between()
-            .pt(theme::SPACE_3)
-            .pb(theme::SPACE_1)
-            .px(theme::SPACE_2)
             .text_size(theme::TEXT_SMALL)
             .text_color(theme.muted)
-            .child("Asleep")
-            .when(saved > 0, |heading| heading.child(total))
+            .map(|heading| {
+                if slim {
+                    let line = div().w_full().h(px(1.)).bg(theme.border);
+                    return heading
+                        .flex_col()
+                        .items_center()
+                        .gap(px(3.))
+                        .pt(theme::SPACE_2)
+                        .pb(px(3.))
+                        .text_size(px(10.))
+                        .child(line)
+                        .when(saved > 0, |heading| {
+                            heading.child(div().whitespace_nowrap().child(total))
+                        });
+                }
+                heading
+                    .justify_between()
+                    .gap(theme::SPACE_2)
+                    .pt(theme::SPACE_3)
+                    .pb(theme::SPACE_1)
+                    .px(theme::SPACE_2)
+                    .child("Asleep")
+                    .when(saved > 0, |heading| {
+                        heading.child(div().min_w_0().truncate().child(total))
+                    })
+            })
     }
 
     fn sidebar(
@@ -596,6 +645,7 @@ impl BrowserWindow {
         let pinned = self.some_tabs(theme, window, cx, |tab| tab.pinned);
         let awake = self.some_tabs(theme, window, cx, |tab| !tab.pinned && !self.is_low(tab));
         let asleep = self.some_tabs(theme, window, cx, |tab| !tab.pinned && self.is_low(tab));
+        let slim = self.is_slim();
         div()
             .id("sidebar")
             .relative()
@@ -603,7 +653,7 @@ impl BrowserWindow {
             .track_focus(&self.tab_list)
             .role(Role::TabList)
             .aria_label("Tabs")
-            .w(theme::SIDEBAR_WIDTH)
+            .w(self.side_width)
             .h_full()
             .flex_none()
             .flex()
@@ -617,19 +667,32 @@ impl BrowserWindow {
                     .h(theme::TOOLBAR_HEIGHT)
                     .window_control_area(WindowControlArea::Drag)
                     .items_center()
-                    .justify_between()
-                    .pl(theme::SPACE_2)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(if self.private { "Private" } else { "dash" })
-                    .child(Self::new_tab_button(theme, cx)),
+                    .when(slim, |head| head.justify_center())
+                    // At the same place in both, to go there and back without moving.
+                    .child(Self::slim_button(slim, theme, cx))
+                    .when(!slim, |head| {
+                        let name = if self.private { "Private" } else { "dash" };
+                        head.child(div().flex_1().pl(theme::SPACE_1).child(name))
+                            .child(Self::new_tab_button(theme, cx))
+                    }),
             )
+            .when(slim, |bar| {
+                let row = div().flex().flex_none().justify_center();
+                bar.child(row.child(Self::new_tab_button(theme, cx)))
+            })
             .when(!pinned.is_empty(), |bar| {
                 bar.child(
                     div()
+                        .id("pinned")
                         .flex()
                         .flex_none()
                         .flex_wrap()
                         .gap(theme::SPACE_1)
+                        // One below the other, they must not push the other tabs out.
+                        .when(slim, |all| {
+                            all.max_h(gpui::relative(0.4)).overflow_y_scroll()
+                        })
                         .children(pinned),
                 )
             })
@@ -655,6 +718,7 @@ impl BrowserWindow {
             )
             .children(self.sidebar_ledge(theme, cx))
             .child(Self::rows_held(cx))
+            .child(self.side_edge(theme, cx))
     }
 
     fn strip(
@@ -1052,7 +1116,7 @@ impl BrowserWindow {
             .map(|field| match name {
                 Some(icons::FIND) => field.child(
                     self.engine_button("engine-address", theme, cx, |this, _| {
-                        let (left, top) = this.layout.tabs_size();
+                        let (left, top) = this.tabs_size();
                         let top = top + theme::TOOLBAR_HEIGHT - px(3.);
                         point(left + ADDRESS_LEFT, top)
                     })
@@ -1172,6 +1236,7 @@ impl BrowserWindow {
             Some(Notice::Mishap(mishap)) => Some(mishap_text(mishap)),
             Some(Notice::Graphics) => Some(super::graphics::SUGGESTION.into()),
             Some(Notice::Sleep(id, ask)) => Some(self.sleep_text(*id, *ask)),
+            Some(Notice::Update(about)) => Some(self.update_words(*about).0),
             _ => None,
         })
     }
@@ -1187,6 +1252,9 @@ impl BrowserWindow {
         }
         if let Some(question) = self.device_question() {
             return Some(self.device_bar(question, theme, cx).into_any_element());
+        }
+        if let Some(Notice::Update(about)) = self.notice {
+            return Some(self.update_bar(about, theme, cx).into_any_element());
         }
         // Where the button only says "I know", a second one to dismiss it would do the same.
         let has_choice = !matches!(
@@ -1216,6 +1284,7 @@ impl BrowserWindow {
             Notice::Mishap(mishap) => (mishap_text(mishap), "OK"),
             Notice::Program { question, .. } => (question.clone(), "Open it"),
             Notice::Graphics => (super::graphics::SUGGESTION.into(), "Show the setting"),
+            Notice::Update(_) => return None,
             Notice::Sleep(id, ask) => (
                 self.sleep_text(*id, *ask),
                 match ask {
@@ -1246,6 +1315,68 @@ impl BrowserWindow {
                 }))
                 .into_any_element(),
         )
+    }
+
+    /// How much of the window the bar takes from the page.
+    pub(super) fn notice_height(&self) -> Pixels {
+        let is_other = self.leaving_text().is_some() || self.device_question().is_some();
+        match self.notice {
+            Some(Notice::Update(about)) if !is_other => {
+                let lines = self.update_words(about).1.len();
+                theme::BAR_HEIGHT + UPDATE_LINE * lines as f32
+            }
+            _ => theme::BAR_HEIGHT,
+        }
+    }
+
+    /// A new version: its name, up to three lines about it, and two buttons.
+    fn update_bar(
+        &self,
+        about: super::updates::About,
+        theme: &'static Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let (title, lines, yes, no) = self.update_words(about);
+        let whole = [std::slice::from_ref(&title), &lines].concat().join(". ");
+        let lines = lines.into_iter().map(|line| {
+            div()
+                .h(UPDATE_LINE)
+                .line_height(UPDATE_LINE)
+                .truncate()
+                .text_color(theme.muted)
+                .child(line)
+        });
+        let get = Self::on_click(cx, |this, window, cx| this.answer_notice(true, window, cx));
+        let later = Self::on_click(cx, |this, window, cx| this.answer_notice(false, window, cx));
+        Self::bar()
+            .h(self.notice_height())
+            .items_start()
+            .id("update")
+            .role(Role::Status)
+            .aria_label(whole)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .h(theme::BAR_HEIGHT - px(4.))
+                            .line_height(theme::BAR_HEIGHT - px(4.))
+                            .truncate()
+                            .child(title),
+                    )
+                    .children(lines),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .h(theme::BAR_HEIGHT)
+                    .flex()
+                    .items_center()
+                    .gap(theme::SPACE_2)
+                    .child(quiet_button("update-later", no, theme).on_click(later))
+                    .child(main_button("update-now", yes, theme).on_click(get)),
+            )
     }
 
     /// Asks whether to close the window although pages may lose something.

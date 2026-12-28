@@ -11,7 +11,9 @@ use std::{
 };
 
 use setup::{
-    Found, Trouble, VERSION, Wishes, engine,
+    Found, Trouble, VERSION, Wishes,
+    careful::Phase,
+    engine,
     installer::{Installer, Step, World},
     look::{DARK, LIGHT},
     remover::{self, Remover},
@@ -87,9 +89,10 @@ fn views() -> Vec<(&'static str, String, View)> {
     let programs = PathBuf::from(r"C:\Users\Sam\AppData\Local\Programs\dash");
     let mut installer = Installer::new(world).expect("folders");
     installer.found = None;
-    installer.has_data = false;
+    installer.is_open = false;
     installer.wishes = Wishes {
         folder: programs.clone(),
+        data: None,
         start_menu: true,
         desktop: false,
     };
@@ -99,7 +102,7 @@ fn views() -> Vec<(&'static str, String, View)> {
     add("01-start", &installer);
     for (name, step) in [
         ("02-options", Step::Options(None)),
-        ("03-installing", Step::Working(620)),
+        ("03-installing", Step::Working(Phase::Installing, 620)),
         ("04-done", Step::Done(None)),
         ("06-stopped", Step::Failed(Trouble::Stopped)),
         (
@@ -134,11 +137,31 @@ fn views() -> Vec<(&'static str, String, View)> {
     for (name, step) in [
         ("05-update", Step::Start),
         ("05b-updated", Step::Done(None)),
+        ("05d-closing", Step::Closing),
+        ("05e-copying", Step::Working(Phase::Copying, 340)),
+        ("05f-starting", Step::Working(Phase::Starting, 0)),
+        (
+            "05g-back",
+            Step::Failed(Trouble::DidNotStart { is_back: true }),
+        ),
+        ("05h-older", Step::Failed(Trouble::Older)),
+        (
+            "07b-no-room",
+            Step::Failed(Trouble::NoRoomForCopy(programs.clone(), 412 << 20)),
+        ),
         ("06b-still-open", Step::Failed(Trouble::Open)),
     ] {
         installer.step = step;
         add(name, &installer);
     }
+    installer.step = Step::Start;
+    installer.is_open = true;
+    add("05c-update-open", &installer);
+    installer.found = None;
+    installer.wishes.data = Some(programs.clone());
+    add("01b-portable-open", &installer);
+    installer.is_open = false;
+    add("01c-portable", &installer);
     let mut remover = Remover {
         folder: programs,
         data: vec![r"C:\Users\Sam\AppData\Local\dash\prototype".into()],

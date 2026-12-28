@@ -68,16 +68,26 @@ pub fn read(core: &ICoreWebView2, world: &World, done: impl FnOnce(Option<Colors
     }
 }
 
-/// Whether a video plays, if this really is a report from the script.
-pub fn called(event: &Value, world: &World) -> Option<bool> {
+/// What the script tells of the videos in its page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Report {
+    /// The user watches one.
+    Watched(bool),
+    /// Some video began, which may be only a preview.
+    Film,
+}
+
+/// What it says, if this really is a report from the script.
+pub fn called(event: &Value, world: &World) -> Option<Report> {
     let ours = event.get("name")? == BINDING
         && event
             .get("executionContextId")?
             .as_i64()
             .is_some_and(|id| Some(id) == world.get());
     match event.get("payload")?.as_str()? {
-        "plays" if ours => Some(true),
-        "stopped" if ours => Some(false),
+        "plays" if ours => Some(Report::Watched(true)),
+        "stopped" if ours => Some(Report::Watched(false)),
+        "film" if ours => Some(Report::Film),
         _ => None,
     }
 }
@@ -150,8 +160,18 @@ mod tests {
     fn reports_from_elsewhere_are_ignored() {
         let world: World = Rc::new(Cell::new(Some(7)));
         let event = |name, id, payload| json!({ "name": name, "executionContextId": id, "payload": payload });
-        assert_eq!(called(&event(BINDING, 7, "plays"), &world), Some(true));
-        assert_eq!(called(&event(BINDING, 7, "stopped"), &world), Some(false));
+        assert_eq!(
+            called(&event(BINDING, 7, "plays"), &world),
+            Some(Report::Watched(true))
+        );
+        assert_eq!(
+            called(&event(BINDING, 7, "stopped"), &world),
+            Some(Report::Watched(false))
+        );
+        assert_eq!(
+            called(&event(BINDING, 7, "film"), &world),
+            Some(Report::Film)
+        );
         assert_eq!(called(&event(BINDING, 8, "plays"), &world), None);
         assert_eq!(called(&event("other", 7, "plays"), &world), None);
         assert_eq!(called(&event(BINDING, 7, "?"), &world), None);

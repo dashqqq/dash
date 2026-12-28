@@ -77,7 +77,7 @@ fn reacts(kind: &str, port: u16) -> Result<()> {
     )?;
     let mut log = Log::default();
     log.wait(&dash, "settled")?;
-    for step in ["test-focus on", "test-hours day here"] {
+    for step in ["test-pointer on", "test-focus on", "test-hours day here"] {
         dash.tell(step)?;
     }
     if kind == "owl" {
@@ -87,6 +87,9 @@ fn reacts(kind: &str, port: u16) -> Result<()> {
     let (x, y) = until(&mut dash, &mut log, "resting")?;
 
     dash.tell(&format!("hover {} {y}", x + 60))?;
+    log.quiet(&dash, 60);
+    // Over the page, and from there straight back onto it. That is no fast hand.
+    dash.tell("jump 600 400")?;
     log.quiet(&dash, 60);
     dash.tell(&format!("hover {} {y}", x + 5))?;
     until(&mut dash, &mut log, "perks-up")?;

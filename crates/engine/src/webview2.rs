@@ -21,6 +21,7 @@ mod menu;
 mod place;
 mod saving;
 mod sorting;
+mod warm;
 
 pub use film::film_part;
 
@@ -148,6 +149,8 @@ struct Inner {
     guard: guard::State,
     /// Last time a page reported Ctrl going down or up.
     ctrl_used: Option<Instant>,
+    /// See `warm.rs`.
+    warm: warm::Warm,
 }
 
 /// See `Shared::hold_page`.
@@ -312,6 +315,14 @@ impl WebView2Engine {
                 graphics_failed: Rc::default(),
             }),
         }
+    }
+}
+
+impl WebView2Engine {
+    /// Only if a page will be opened in a moment, and before there is any window: this handles
+    /// messages for a few milliseconds.
+    pub fn warm_up(&self) {
+        self.shared.warm_up();
     }
 }
 
@@ -522,6 +533,9 @@ impl Shared {
         for view in old.retiring {
             close(&view.controller);
         }
+        if let warm::Warm::Waiting(_shelter, controller) = old.warm {
+            close(&controller);
+        }
     }
 
     /// Closes a view that dash no longer needs.
@@ -721,6 +735,9 @@ impl Shared {
             Some(View::Creating { host, private, .. }) => (HWND(host.0 as _), *private),
             _ => return Ok(()),
         };
+        if !private && self.takes_warm(id) {
+            return Ok(());
+        }
         let shared = self.clone();
         let handler =
             CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |result, made| {
@@ -1372,9 +1389,12 @@ impl Shared {
             // SAFETY: `read_string` passes a valid out pointer.
             let json = read_string(|out| unsafe { args.ParameterObjectAsJson(out) })?;
             let json: Value = serde_json::from_str(&json).unwrap_or_default();
-            if let Some(plays) = glow::called(&json, &world) {
-                let _ = events.unbounded_send(EngineEvent::VideoChanged(id, plays));
-            }
+            let event = match glow::called(&json, &world) {
+                Some(glow::Report::Watched(plays)) => EngineEvent::VideoChanged(id, plays),
+                Some(glow::Report::Film) => EngineEvent::VideoBegan(id),
+                None => return Ok(()),
+            };
+            let _ = events.unbounded_send(event);
             Ok(())
         }));
         // SAFETY: As in `subscribe`. The string outlives the call.

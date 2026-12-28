@@ -114,6 +114,9 @@ pub(super) struct Pc {
     shown: Option<u32>,
     /// Since when someone has waited for the first one.
     waits_since: Option<Duration>,
+    /// When someone opened the section, and which gauge that is. A new one does not slide.
+    opened_at: Duration,
+    gauge: u64,
     measure_at: Duration,
     /// A page has just gone, so a figure from now would be too high.
     settling: bool,
@@ -136,6 +139,8 @@ impl Pc {
             used: None,
             shown: None,
             waits_since: None,
+            opened_at: Duration::ZERO,
+            gauge: 0,
             measure_at: Duration::ZERO,
             settling: false,
             games: get(GAMES) != Some("off"),
@@ -153,6 +158,11 @@ impl Pc {
     /// Everything waits for the end of a game.
     pub fn is_playing(&self) -> bool {
         self.playing
+    }
+
+    /// Another program covers the screen, whether it is a game or a film.
+    pub fn fills_screen(&self) -> bool {
+        self.playing || self.in_front.is_some()
     }
 
     fn is_over(&self) -> bool {
@@ -176,6 +186,8 @@ impl Pc {
     }
 }
 
+/// So long after the section was opened, new figures appear and do not slide.
+const ARRIVING: Duration = Duration::from_secs(1);
 /// So long nobody misses a figure that is not there yet.
 const PATIENCE: Duration = Duration::from_secs(3);
 
@@ -227,6 +239,8 @@ impl BrowserWindow {
 
     /// Someone looks at the figures now, and must not wait for the next round.
     pub(super) fn look_at_memory(&mut self) {
+        self.pc.opened_at = self.started.elapsed();
+        self.pc.gauge += 1;
         if self.pc.shown.is_none() && self.pc.waits_since.is_none() {
             self.pc.waits_since = Some(self.started.elapsed());
         }
@@ -244,6 +258,9 @@ impl BrowserWindow {
     pub(super) fn memory_used(&mut self, mb: u32, cx: &mut Context<Self>) {
         let new = self.pc.shown.replace(mb) != Some(mb);
         self.pc.waits_since = None;
+        if self.started.elapsed() < self.pc.opened_at + ARRIVING {
+            self.pc.gauge += 1;
+        }
         if new && self.shows_memory() {
             cx.notify();
         }
@@ -311,10 +328,11 @@ impl BrowserWindow {
         let whole = limit.unwrap_or(self.pc.ram).max(1);
         let over = self.pc.is_over();
         let part = used.unwrap_or_default() as f32 / whole as f32;
-        // Another opening of the section starts with what is true now.
+        // Another opening of the section starts with what is true now, and so do the figures that
+        // come a moment later. Otherwise the bar would begin to slide when the section stands still.
         let part = motion::to(
             window,
-            ("gauge", self.choices.section_turn),
+            ("gauge", self.pc.gauge),
             part.clamp(0., 1.),
             motion::TAB,
         );

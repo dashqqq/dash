@@ -3,7 +3,7 @@
 use engine::{ViewCommand, ViewRect};
 use gpui::{Context, Pixels, Window, px};
 
-use super::BrowserWindow;
+use super::{BrowserWindow, side::Side};
 use crate::theme;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,8 +13,6 @@ pub enum Layout {
     /// Tabs in a strip along the top.
     Horizontal,
 }
-
-const NARROW: Pixels = px(680.);
 
 impl Layout {
     pub fn from_setting(value: Option<&str>) -> Self {
@@ -40,18 +38,10 @@ impl Layout {
 
     /// Beside a sidebar, a narrow window has no room left for the address. Half of an
     /// upright monitor is that narrow.
-    pub fn fitting(self, width: Pixels) -> Self {
-        match width < NARROW {
+    pub(super) fn fitting(self, width: Pixels, side: &Side) -> Self {
+        match width < side.least_window() {
             true => Self::Horizontal,
             false => self,
-        }
-    }
-
-    /// The space that tabs take from the left and the top.
-    pub fn tabs_size(self) -> (Pixels, Pixels) {
-        match self {
-            Self::Vertical => (theme::SIDEBAR_WIDTH, px(0.)),
-            Self::Horizontal => (px(0.), theme::STRIP_HEIGHT),
         }
     }
 }
@@ -67,12 +57,13 @@ impl BrowserWindow {
         if self.is_fullscreen() {
             return (px(0.), px(0.));
         }
-        let (mut left, mut top) = self.layout.tabs_size();
+        let (mut left, mut top) = self.tabs_size();
         top += theme::TOOLBAR_HEIGHT;
-        for shown in [self.find.is_some(), self.has_notice()] {
-            if shown {
-                top += theme::BAR_HEIGHT;
-            }
+        if self.find.is_some() {
+            top += theme::BAR_HEIGHT;
+        }
+        if self.has_notice() {
+            top += self.notice_height();
         }
         if self.layout == Layout::Vertical {
             left += theme::PAGE_LEFT;
@@ -111,7 +102,9 @@ impl BrowserWindow {
             window.toggle_fullscreen();
         }
         if !fullscreen {
-            self.layout = self.chosen_layout.fitting(window.viewport_size().width);
+            let width = window.viewport_size().width;
+            self.layout = self.chosen_layout.fitting(width, &self.side);
+            self.side_width = self.side.width_in(width);
         }
         self.command_active(ViewCommand::SetRect(self.page_rect(window)));
         self.command_active(ViewCommand::HostMoved);
@@ -132,9 +125,17 @@ mod tests {
 
     #[test]
     fn a_narrow_window_has_no_sidebar() {
-        assert_eq!(Layout::Vertical.fitting(px(540.)), Layout::Horizontal);
-        assert_eq!(Layout::Vertical.fitting(px(800.)), Layout::Vertical);
-        assert_eq!(Layout::Horizontal.fitting(px(800.)), Layout::Horizontal);
+        let names = Side::new(None, None);
+        let icons = Side::new(None, Some("on"));
+        for (chosen, width, side, expected) in [
+            (Layout::Vertical, 540., names, Layout::Horizontal),
+            (Layout::Vertical, 540., icons, Layout::Vertical),
+            (Layout::Vertical, 480., icons, Layout::Horizontal),
+            (Layout::Vertical, 800., names, Layout::Vertical),
+            (Layout::Horizontal, 800., names, Layout::Horizontal),
+        ] {
+            assert_eq!(chosen.fitting(px(width), &side), expected, "{width}");
+        }
     }
 
     #[test]

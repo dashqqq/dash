@@ -80,6 +80,8 @@ pub struct Options {
     pub place: Place,
     /// A test window may be the active one, but never on the desktop of a user.
     pub keyboard: bool,
+    /// A pretended GitHub for tests, and the key that counts there.
+    pub updates_from: Option<(String, String)>,
 }
 
 impl Options {
@@ -99,6 +101,7 @@ impl Options {
         let mut browsers_from = None;
         let mut place = Place::default();
         let mut keyboard = false;
+        let mut updates_from = None;
         let mut test_times = TestTimes::default();
 
         let mut only_profile = true;
@@ -123,6 +126,10 @@ impl Options {
                 "--at" => place = Place::parse(&value()?)?,
                 // For tests on a desktop of their own, where nobody works.
                 "--keyboard" => keyboard = true,
+                "--updates-from" => {
+                    let server = value()?;
+                    updates_from = Some((server, value()?));
+                }
                 "--remember" => {
                     place = Place::Remembered(value()?.parse().context("not a number")?);
                 }
@@ -139,6 +146,11 @@ impl Options {
             !link || only_profile || control,
             "dash opens one address at a time, without options"
         );
+        // Whoever starts dash must not decide whose updates count.
+        ensure!(
+            updates_from.is_none() || control,
+            "--updates-from is only for tests"
+        );
         Ok(Self {
             profile_dir: profile_dir.context("LOCALAPPDATA is not set; use --profile")?,
             tabs,
@@ -153,6 +165,7 @@ impl Options {
             browsers_from,
             place,
             keyboard,
+            updates_from,
         })
     }
 }

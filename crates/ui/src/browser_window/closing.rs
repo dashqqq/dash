@@ -29,6 +29,12 @@ pub(super) struct Closing {
     asking: bool,
 }
 
+impl Closing {
+    pub fn is_asking(&self) -> bool {
+        self.asking
+    }
+}
+
 /// How far closing the window has come.
 #[derive(Debug, Default)]
 pub(super) enum Leaving {
@@ -427,6 +433,7 @@ impl BrowserWindow {
             self.round += 1;
             self.leaving = Leaving::No;
             self.graphics.restarts = false;
+            self.updates.installs = false;
             if std::mem::take(&mut self.session_ends) {
                 self.send(Action::ReleaseSession(self.host));
             }

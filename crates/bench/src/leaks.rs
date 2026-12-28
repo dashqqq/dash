@@ -1,7 +1,11 @@
 //! Repeats each feature hundreds of times, alone in a dash of its own, and looks at what is
 //! still growing at the end.
 
-use std::{fs, path::Path, time::Duration};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result, ensure};
 
@@ -289,11 +293,15 @@ const FEATURES: &[Feature] = &[
     },
     Feature {
         before: &["go HERE/links", "wait loaded"],
-        ..feature("links of a page", &["links", "wait links", "keys escape"])
+        ..feature("links of a page", &["links", "wait links", "close-this"])
     },
     Feature {
-        before: &["go HERE/video", "wait loaded"],
-        ..feature("looking for a video", &["film", "wait film", "keys escape"])
+        // A video with an address of its own. The one of "the glow" has none to save it from.
+        before: &["go HERE/foreign-video", "wait film there"],
+        ..feature(
+            "looking for a video",
+            &["film", "wait film offers", "keys escape"],
+        )
     },
     Feature {
         before: &["vault use on", "wait vault used"],
@@ -314,9 +322,11 @@ const FEATURES: &[Feature] = &[
         &[
             "open HERE/ask?location",
             "wait loaded",
+            "rest 400",
             "press a",
-            "rest 150",
-            "devices off",
+            "wait asks",
+            // "Block" would be kept, and nothing would ask in the next round.
+            "devices later",
             "rest 40",
             "close-this",
         ],
@@ -401,6 +411,23 @@ const KINDS: [Kind; 7] = [
     },
 ];
 
+/// No round may wait longer.
+const ROUND: Duration = Duration::from_secs(120);
+
+/// Windows shows its dialog when it is ready, and on a busy PC that takes a while.
+fn in_time(mut answer: impl FnMut() -> Result<bool>) -> Result<()> {
+    let start = Instant::now();
+    while !answer()? {
+        let waited = start.elapsed();
+        ensure!(
+            waited < Duration::from_secs(20),
+            "nothing asked where to save"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
 /// Presses in dash as a user does. Only for the steps that need it, because it also reads dash as a
 /// screen reader does.
 fn by_hand(test: &mut Test, hand: &mut Option<Hand>, step: &str, home: &str) -> Result<bool> {
@@ -443,11 +470,11 @@ fn by_hand(test: &mut Test, hand: &mut Option<Hand>, step: &str, home: &str) -> 
         }
         "row" => hand.press_page_row(rest)?,
         "button" => drop(hand.press(&format!("button:{rest}"))?),
-        "save" => ensure!(
-            hand.save_as(Path::new(&rest.replace('/', "\\")))?,
-            "nothing asked where to save"
-        ),
-        _ => ensure!(hand.cancel_dialog()?, "nothing asked where to save"),
+        "save" => {
+            let place = rest.replace('/', "\\");
+            in_time(|| hand.save_as(Path::new(&place)))?;
+        }
+        _ => in_time(|| hand.cancel_dialog())?,
     }
     Ok(true)
 }
@@ -545,10 +572,20 @@ fn repeat(port: u16, feature: &Feature, runs: usize) -> Result<Vec<String>> {
     let mut hand = None;
     let mut samples = Vec::new();
     let mut all = || -> Result<()> {
+        // Otherwise "loaded" of the first page would count for the next one.
+        test.log.0.clear();
         once(&mut test, &mut hand, feature.before, 0, &out)?;
         let every = (runs / 50).max(1);
         for round in 0..runs {
-            once(&mut test, &mut hand, feature.once, round, &out)?;
+            let start = Instant::now();
+            once(&mut test, &mut hand, feature.once, round, &out)
+                .with_context(|| format!("round {}", round + 1))?;
+            ensure!(
+                start.elapsed() < ROUND,
+                "round {} took {} s",
+                round + 1,
+                start.elapsed().as_secs()
+            );
             test.log.0.clear();
             if (round + 1) % every == 0 {
                 test.log.quiet(&test.dash, 700);
@@ -578,6 +615,27 @@ fn repeat(port: u16, feature: &Feature, runs: usize) -> Result<Vec<String>> {
     };
     println!("    dash    {}", show(|it| &it.own));
     println!("    engine  {}", show(|it| &it.engine));
+    // Whether something that grew comes to rest.
+    for (what, of) in [
+        (
+            "dash handles",
+            (|it| it.own.handles as f64) as fn(&Sample) -> f64,
+        ),
+        ("engine handles", |it| it.engine.handles as f64),
+        ("engine threads", |it| it.engine.threads as f64),
+    ] {
+        let part = |at: usize| {
+            let part = &samples[at * samples.len() / 10..(at + 1) * samples.len() / 10];
+            format!(
+                "{:.0}",
+                part.iter().map(of).sum::<f64>() / part.len() as f64
+            )
+        };
+        println!(
+            "    {what}, by tenths: {}",
+            (0..10).map(part).collect::<Vec<_>>().join(" ")
+        );
+    }
     println!("    {} at the end", test.is("tab ")?);
     let found = climbing(&samples);
     test.close()?;
@@ -590,9 +648,21 @@ pub fn run(port: u16, runs: usize) -> Result<()> {
     let only = std::env::var("DASH_LEAKS").unwrap_or_default();
     println!("each {runs} times; at the beginning, the middle and the end\n");
     let mut bad = Vec::new();
-    for feature in FEATURES.iter().filter(|it| it.name.contains(&only)) {
-        let start = std::time::Instant::now();
+    let mut measured = 0;
+    // "from a tab" leaves out what stands before it in the list.
+    let first = only.strip_prefix("from ");
+    let first = first.and_then(|it| FEATURES.iter().position(|one| one.name == it));
+    let chosen = |at: usize, name: &str| first.map_or(name.contains(&only), |it| at >= it);
+    for (at, feature) in FEATURES.iter().enumerate() {
+        if !chosen(at, feature.name) {
+            continue;
+        }
+        measured += 1;
         println!("{}", feature.name);
+        if std::env::var_os("DASH_LEAKS_CHECK").is_some() {
+            continue;
+        }
+        let start = Instant::now();
         let found = repeat(port, feature, runs);
         let words = match &found {
             Ok(found) if found.is_empty() => "ok".to_owned(),
@@ -605,6 +675,7 @@ pub fn run(port: u16, runs: usize) -> Result<()> {
         }
         std::thread::sleep(Duration::from_secs(1));
     }
+    ensure!(measured > 0, "no step is called \"{only}\"");
     ensure!(bad.is_empty(), "to look at: {}", bad.join("; "));
     println!("\nnothing climbs");
     Ok(())

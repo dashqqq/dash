@@ -39,6 +39,8 @@ pub(super) struct Blocker {
     reload: Option<TabId>,
     /// Ends the download.
     stop: Arc<AtomicBool>,
+    /// Where the file is. Tests have their own.
+    address: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -64,6 +66,7 @@ impl Blocker {
             state: if on { State::Working } else { State::Off },
             reload: None,
             stop: Arc::default(),
+            address: blocker::ADDRESS.into(),
         }
     }
 
@@ -253,6 +256,33 @@ impl BrowserWindow {
         let files = self.blocker.files.clone();
         let done = cx.background_spawn(async move { files.install(&zip) });
         self.after_install(done, cx);
+    }
+
+    pub(super) fn set_blocker_address(&mut self, address: String) {
+        self.blocker.address = address;
+    }
+
+    /// Turns blocking on, and gets the files first if they are not there.
+    pub(super) fn want_blocking(&mut self, cx: &mut Context<Self>) {
+        if self.blocker.files.there {
+            self.switch_blocking(true, cx);
+        } else {
+            self.fetch_blocker(self.blocker.address.clone(), cx);
+        }
+    }
+
+    /// The answer in the first steps. The user may come back and change it.
+    pub(super) fn answer_ads(&mut self, cx: &mut Context<Self>) {
+        let on = self.blocker.on || self.blocker.fetching().is_some();
+        self.choices.ads_answered = self.choices.ads || on;
+        match (self.choices.ads, on) {
+            (true, false) => self.want_blocking(cx),
+            (false, true) => {
+                self.stop_fetching();
+                self.switch_blocking(false, cx);
+            }
+            _ => {}
+        }
     }
 
     /// Only after a click: downloads the release from `url`, unpacks it and turns blocking

@@ -36,9 +36,6 @@ impl BrowserWindow {
         if self.tabs.active().id != id {
             return;
         }
-        if plays {
-            self.find_film(id);
-        }
         match &mut self.glow {
             Some(glow) if plays => glow.playing = true,
             Some(_) => self.stop_glow(),

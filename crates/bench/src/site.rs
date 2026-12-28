@@ -245,6 +245,9 @@ fn page(path: &str) -> (&'static str, String) {
             ("text/html", crate::typing::page(page))
         }
         "/video" => ("text/html", VIDEO.into()),
+        _ if let Some(kind) = path.strip_prefix("/unwatched/") => {
+            ("text/html", UNWATCHED.replace("KIND", kind))
+        }
         "/foreign-video" => ("text/html", FOREIGN_VIDEO.into()),
         "/typed" => ("text/html", TYPED.into()),
         "/login" => ("text/html", LOGIN.into()),
@@ -316,7 +319,7 @@ window.data = Array.from({length: 40}, (_, i) => new Uint8Array(1 << 20).fill(i 
 /// Plays a clip, and later tries what only a click by the user allows. The clip was
 /// recorded from a canvas for this test.
 const VIDEO: &str = r#"<!doctype html><title>video</title><body style="margin:0;background:#111">
-<video id=clip loop muted autoplay style="width:100%"></video><script>
+<video id=clip loop muted autoplay controls style="width:100%"></video><script>
 fetch('/clip.webm').then(it => it.blob()).then(it => { clip.src = URL.createObjectURL(it); });
 setTimeout(() => {
   const clicked = navigator.userActivation.hasBeenActive;
@@ -327,12 +330,33 @@ setTimeout(() => {
     return;
   }
   document.title = `clicked ${clicked} opens ${window.open('/plain') !== null} sees ${typeof dashVideo}`;
-}, location.search ? 0 : 21000);
+}, location.search ? 0 : 27000);
+</script>"#;
+
+/// Videos that play while the user does something else, as on the pages of large sites.
+const UNWATCHED: &str = r#"<!doctype html><title>unwatched</title>
+<body style="margin:0;background:#111"><div id=place></div><script>
+const video = (size, more = '') =>
+  `<video loop muted autoplay controls ${more} style="${size};object-fit:cover"></video>`;
+place.innerHTML = {
+  shorts: `<div style="display:flex">${'<a href=/plain>' + video('width:300px;height:530px') + '</a>'}</div>`,
+  link: `<a href=/plain>${video('width:100vw;height:90vh')}</a>`,
+  named: `<div class="inline-preview-ui">${video('width:100vw;height:90vh')}</div>`,
+  ad: `<div class="html5-video-player ad-showing">${video('width:100vw;height:90vh')}</div>`,
+  tiny: video('width:320px;height:180px'),
+  decoration: video('width:100vw;height:90vh').replace('controls', ''),
+  brief: video('width:100vw;height:90vh', 'id=brief'),
+}['KIND'];
+const clip = document.querySelector('video');
+fetch('/clip.webm').then(it => it.blob()).then(it => {
+  clip.src = URL.createObjectURL(it);
+  if (clip.id === 'brief') setInterval(() => clip.paused ? clip.play() : clip.pause(), 1200);
+});
 </script>"#;
 
 /// The clip as if from another site, which keeps its pixels from this page.
 const FOREIGN_VIDEO: &str = r#"<!doctype html><title>foreign</title><body style="margin:0">
-<video id=clip loop muted autoplay style="width:100%"></video><script>
+<video id=clip loop muted autoplay controls style="width:100%"></video><script>
 clip.src = `http://localhost:${location.port}/clip.webm`;
 </script>"#;
 

@@ -1,6 +1,7 @@
-# The list for beta.2
+# The list after beta.1
 
-Nothing here is begun. 0.1.0-beta.1 has these points as they are.
+**Done in 0.1.0-beta.2:** the points of the first users, updates, the setup with one button, and a quicker start. See `CHANGELOG.md`. What stands below is still open and is
+for beta.3 or later, together with: a second window, dash as the standard browser, opening files, watching while playing, moods and sharing.
 
 ## Small points
 
@@ -10,9 +11,10 @@ Nothing here is begun. 0.1.0-beta.1 has these points as they are.
 4. While a program waits for your answer, it already lies in the folder under its real name.
 5. Microsoft's download box in a private window lists downloads of the normal window.
 6. Ctrl+J did nothing while that box had the keyboard. Seen once.
-7. Very short clicks on minimize, maximize and close are sometimes lost. The tests cannot repeat it (30 of 30 work).
-8. After removing dash, small files of the uninstaller stay in the folder for temporary files.
-9. One middle click on a link opened no tab. Seen once, and perhaps the click missed.
+7. **For beta.3, known fault of beta.2:** right after a sleeping tab was woken, the first press on the cross or the three dots does nothing (6 of 6 in a test with a real mouse). The button lights up, and the second press works. A click in the page in between also helps. Without a tab that was just woken it always worked.
+8. **For beta.3:** installing into another folder moves the entry in Windows' list of apps from the first dash to the new one, so the first can no longer be removed there. Wanted: say that a dash is there already, and offer to update it or to move it.
+9. After removing dash, small files of the uninstaller stay in the folder for temporary files.
+10. One middle click on a link opened no tab. Seen once, and perhaps the click missed.
 
 ## From before
 
@@ -42,8 +44,17 @@ Nothing here is begun. 0.1.0-beta.1 has these points as they are.
 
 ## Handles
 
-- dash keeps about 8 handles of Windows for every "Save as" window, and about 8 more after every restart by the switch for the graphics card. Found by `bench leaks` on
-  27 December. With "Save as", reserved memory also grew by about 3 MB in 30 rounds. Closing dash frees both. A likely reason for the second: the new dash inherits them from the old one.
+- For every "Save as" window about 8 handles stay until dash closes. **Most of it is Windows:** a program that does nothing but open that
+  window kept 5 to 6 each time as well (801 after 10, 1,064 after 60). The rest, 2 to 3, is not explained; saving a page goes through more parts of Windows than the bare program.
+- The handles after a restart by the switch for the graphics card are fixed: the new dash inherited them from the old one.
+
+## Moving in
+
+- With a running Chrome, Edge or Opera the open tabs are locked. dash does not get around that. Brave and Firefox are not on the test PC, so they are only tested with made-up profiles.
+
+## Seen once
+
+- `bench install` once said "dash has no window". It never came back; the test now says how dash ended.
 
 ## Libraries
 

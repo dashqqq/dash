@@ -58,6 +58,8 @@ pub enum Command {
     Settings,
     Tasks,
     SwitchLayout,
+    /// Names, or icons only.
+    SwitchSidebar,
     SwitchCompanion,
     SwitchGlow,
 }
@@ -148,6 +150,7 @@ const SHORTCUTS: &[(&str, u32, Command)] = &[
     ("ctrl-d", 'D' as u32, Command::BookmarkPage),
     ("ctrl-j", 'J' as u32, Command::Downloads),
     ("ctrl-,", 0xBC, Command::Settings),
+    ("ctrl-shift-b", 'B' as u32, Command::SwitchSidebar),
     ("shift-escape", 0x1B, Command::Tasks),
     ("alt-f", 'F' as u32, Command::Menu),
 ];

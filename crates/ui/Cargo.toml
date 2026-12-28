@@ -21,6 +21,7 @@ storage.workspace = true
 tabs.workspace = true
 tracing.workspace = true
 unicode-segmentation.workspace = true
+update.workspace = true
 vault.workspace = true
 
 [features]

@@ -64,10 +64,11 @@ pub fn run(runs: usize, port: u16) -> Result<()> {
     println!("the screen shows a picture every {frame:.2} ms");
     let hand = Hand::new(process)?;
     let mut feel = Feel { test, hand, frame };
-    feel.test.run(&["companion off", "settings"])?;
+    feel.test
+        .run(&["test-pointer on", "companion off", "settings"])?;
     thread::sleep(Duration::from_secs(1));
 
-    let sections = ["Start and search", "Privacy", "Memory and games", "Look"];
+    let sections = ["Start and updates", "Privacy", "Memory and games", "Look"];
     let mut places = Vec::new();
     for name in sections {
         places.push(feel.hand.find(name)?.middle());
@@ -77,6 +78,13 @@ pub fn run(runs: usize, port: u16) -> Result<()> {
         for &(x, y) in &places {
             times.push(feel.frames(|hand| hand.press_at(x, y, Button::Left).map(drop))?);
         }
+    }
+    for (at, name) in sections.iter().enumerate() {
+        let whole = times.iter().skip(at).step_by(sections.len());
+        let whole: Vec<String> = whole
+            .map(|it| format!("{:.0}", it.iter().sum::<f64>()))
+            .collect();
+        println!("    {name}: {} ms", whole.join(", "));
     }
     let section = feel.report("another section", &mut times);
 

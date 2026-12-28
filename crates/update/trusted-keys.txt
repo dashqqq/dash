@@ -1,0 +1,4 @@
+# Whoever has the secret half of one of these can sign an update for dash.
+# One key in each line, printed by scripts/update-key.ps1. See docs/UPDATES.md.
+3248fbd448f1ba78076414f313f6e228248990bb783c7c3ff28a4d220655571de2168c8d9bbb40b7b7b12b0238e714916530b16335c8b49888bf3acfaab90c1e
+f9fa32e415f10c3b431e243c1a24a6fb30e4334a957dd417568f1a2a2b635c635260b83ad9e7c7121cf704c77e0ce9302280762da0dec5abbb36db099ed405a0

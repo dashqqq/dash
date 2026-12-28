@@ -37,6 +37,20 @@ pub enum LoginStep {
     Delete,
 }
 
+/// What a test does with updates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateStep {
+    /// "Check now" in the settings, and the switch there.
+    Check,
+    Look(bool),
+    /// The first or the second button of the bar.
+    Answer(bool),
+    /// "Update now" in the settings.
+    Get,
+    /// So many days pass.
+    Later(u64),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Control {
     Logins(LoginStep),
@@ -57,6 +71,8 @@ pub enum Control {
     Back,
     Forward,
     SwitchLayout,
+    /// Names or icons only.
+    SwitchSidebar,
     /// Answer the question about the camera, for example, of the selected tab.
     AnswerDevices(Answer),
     PrivateWindow,
@@ -71,6 +87,8 @@ pub enum Control {
     BlockerFile(String),
     /// Like "Turn on", from another place.
     BlockerFrom(String),
+    /// Where the button for ad blocking gets its file.
+    BlockerAddress(String),
     /// Answer "Leave this page?" of the selected tab.
     AnswerLeave(bool),
     /// Answer dash's own question before the window closes.
@@ -122,6 +140,7 @@ pub enum Control {
     GraphicsCard(bool),
     /// As the button in the settings does.
     Restart,
+    Update(UpdateStep),
     DownloadFolder(String),
     DeleteData(engine::Data),
     /// Whether every request fails as without a network.
@@ -240,7 +259,7 @@ impl BrowserWindow {
         };
         format!(
             "tab {} of {}, focus {focus}, problem {}, screen {}, menu {}, look {look}, search {}, \
-             notice {}, key {}, welcome {}, zoom {:.0}, found {found}, at {}, words {}, copied {}, bar {:?}, shown {}",
+             notice {}, key {}, welcome {}, zoom {:.0}, found {found}, {}, at {}, words {}, copied {}, bar {:?}, shown {}",
             tab.id.0,
             self.tabs.list().len(),
             problem.as_deref().unwrap_or("none"),
@@ -251,6 +270,7 @@ impl BrowserWindow {
             self.login_page().is_some(),
             self.shows_welcome(),
             self.zoom_now(),
+            self.describe_side(),
             tab.url,
             self.search.read(cx).text(),
             crate::text_input::pretended_clipboard().unwrap_or_default(),
@@ -308,6 +328,7 @@ impl BrowserWindow {
             Control::Back => self.run(Command::Back, window, cx),
             Control::Forward => self.run(Command::Forward, window, cx),
             Control::SwitchLayout => self.run(Command::SwitchLayout, window, cx),
+            Control::SwitchSidebar => self.run(Command::SwitchSidebar, window, cx),
             Control::AnswerDevices(answer) => self.answer_devices(answer, window, cx),
             Control::Agent => self.run(Command::Agent, window, cx),
             Control::PrivateWindow => self.run(Command::PrivateWindow, window, cx),
@@ -315,6 +336,7 @@ impl BrowserWindow {
             Control::Block(on) => self.switch_blocking(on, cx),
             Control::BlockHere(on) => self.switch_blocking_here(on, cx),
             Control::BlockerFrom(url) => self.fetch_blocker(url, cx),
+            Control::BlockerAddress(url) => self.set_blocker_address(url),
             Control::BlockerFile(path) => self.install_blocker(path.into(), cx),
             Control::ResetPermissions => self.reset_permissions(window, cx),
             Control::OpenPermissions => self.run(Command::Permissions, window, cx),
@@ -376,6 +398,17 @@ impl BrowserWindow {
             Control::Engine(index) => self.set_choice(Setting::Engine(index), window, cx),
             Control::GraphicsCard(on) => self.use_graphics_card(on, cx),
             Control::Restart => self.send(crate::Action::AskRestart(self.host)),
+            Control::Update(step) => match step {
+                UpdateStep::Check => self.check_now(cx),
+                UpdateStep::Look(on) => self.look_by_itself(on, cx),
+                UpdateStep::Answer(yes) => {
+                    if matches!(self.notice, Some(super::Notice::Update(_))) {
+                        self.answer_notice(yes, window, cx);
+                    }
+                }
+                UpdateStep::Get => self.get_update(window, cx),
+                UpdateStep::Later(days) => self.updates.ahead += days * 24 * 60 * 60,
+            },
             Control::StartWithNewTab(on) => self.set_choice(Setting::NewTab(on), window, cx),
             Control::DownloadFolder(path) => {
                 self.use_download_folder(Some(path.into()), window, cx)

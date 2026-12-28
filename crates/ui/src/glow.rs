@@ -11,9 +11,12 @@ use gpui::{
 
 use crate::theme::{self, Theme};
 
-/// One blend takes four of these.
-pub const FADE_STEP: Duration = Duration::from_millis(150);
-const FADE_STEPS: u8 = 4;
+/// One blend takes this many of them, which is slow enough to be felt rather than seen.
+pub const FADE_STEP: Duration = Duration::from_millis(100);
+const FADE_STEPS: u8 = 14;
+/// How much of the way to a new color one blend goes. A cut in the film is not a flash
+/// around it.
+const PART: f32 = 0.6;
 /// Between the end of a blend and the next look at the video.
 pub const PAUSE: Duration = Duration::from_millis(900);
 /// A smaller change than this is not worth drawing. Out of 255.
@@ -52,6 +55,11 @@ impl Glow {
     }
 
     /// The video ended, or belongs to another tab now.
+    /// Someone watches a video now.
+    pub fn is_playing(&self) -> bool {
+        self.playing
+    }
+
     pub fn stop(&mut self, still: bool) {
         self.playing = false;
         self.aim(None, still);
@@ -61,10 +69,19 @@ impl Glow {
     pub fn aim(&mut self, colors: Option<Colors>, still: bool) {
         let now = self.now();
         let to = match colors {
-            Some(colors) => Light {
-                colors: colors.map(|color| color.map(f32::from)),
-                strength: 1.,
-            },
+            Some(colors) => {
+                let mut colors = colors.map(|color| color.map(f32::from));
+                if now.strength > 0. && !still {
+                    let old = now.colors.iter().flatten();
+                    for (new, old) in colors.iter_mut().flatten().zip(old) {
+                        *new = old + (*new - old) * PART;
+                    }
+                }
+                Light {
+                    colors,
+                    strength: 1.,
+                }
+            }
             // The colors stay while the light goes out.
             None => Light {
                 strength: 0.,

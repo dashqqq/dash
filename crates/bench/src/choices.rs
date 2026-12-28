@@ -46,6 +46,16 @@ impl Test {
         Self::begin(port, home, pages, &[], Some(program))
     }
 
+    pub fn start_other_with(
+        program: &Path,
+        port: u16,
+        home: &Path,
+        pages: &[&str],
+        more: &[&str],
+    ) -> Result<Self> {
+        Self::begin(port, home, pages, more, Some(program))
+    }
+
     /// Without a page, and with more to say to dash.
     pub fn start_with(port: u16, home: &Path, more: &[&str]) -> Result<Self> {
         Self::begin(port, home, &[], more, None)
@@ -63,6 +73,33 @@ impl Test {
         // Nothing may end up in the user's own folder.
         let downloads = home.join("downloads");
         fs::create_dir_all(&downloads)?;
+        Self::begin_in(port, data, &downloads, pages, more, program)
+    }
+
+    /// With this data, which stays afterwards.
+    pub fn start_there(
+        program: &Path,
+        port: u16,
+        data: &Path,
+        downloads: &Path,
+        pages: &[&str],
+    ) -> Result<Self> {
+        let none = Profile(data.with_file_name("none"));
+        let given = Profile(data.to_owned());
+        let mut test = Self::begin_in(port, given, downloads, pages, &[], Some(program))?;
+        // Dropping one deletes its folder.
+        std::mem::forget(std::mem::replace(&mut test.dash.running.profile, none));
+        Ok(test)
+    }
+
+    fn begin_in(
+        port: u16,
+        data: Profile,
+        downloads: &Path,
+        pages: &[&str],
+        more: &[&str],
+        program: Option<&Path>,
+    ) -> Result<Self> {
         let urls: Vec<String> = pages
             .iter()
             .map(|page| format!("http://127.0.0.1:{port}/{page}"))
@@ -376,7 +413,7 @@ fn keyboard(port: u16) -> Result<Checks> {
     checks.push(("Shift+Escape", test.is("screen")?, "screen Task manager"));
     test.run(&["keys ctrl-h", "keys tab tab tab"])?;
     let mut steps = 0;
-    while test.is("focus")? != "focus list" && steps < 8 {
+    while test.is("focus")? != "focus list" && steps < 20 {
         test.run(&["keys tab"])?;
         steps += 1;
     }

@@ -64,6 +64,9 @@ lit when the pointer went quickly to the page:
 
 - `src/events.rs` (`forget_pointer`), `src/window.rs` (`keyed`): the pointer is nowhere then.
 
+- `src/events.rs` (`pretend_pointer`): only for tests, which send movements without a real pointer.
+  Windows answers each of them with "it has left", and only that answer is left out.
+
 Glass stays glass while another window is active:
 
 - `src/events.rs` (`WM_NCACTIVATE`), `src/window.rs`: a window with a backdrop tells Windows that

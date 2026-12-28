@@ -100,12 +100,13 @@ impl Desk {
 pub fn run(port: u16) -> Result<()> {
     crate::KEYBOARD.store(true, std::sync::atomic::Ordering::Relaxed);
     type Part = fn(u16) -> Result<Checks>;
-    let parts: [(&str, Part); 42] = [
+    let parts: [(&str, Part); 48] = [
         ("probe", probe),
         ("menus", menus),
         ("lists", lists),
         ("strip", strip),
         ("narrow", narrow),
+        ("side", side),
         ("others", others),
         ("video", video),
         ("passwords", passwords),
@@ -115,6 +116,8 @@ pub fn run(port: u16) -> Result<()> {
         ("closed", closed),
         ("own-pages", own_pages),
         ("scrolling", scrolling),
+        ("welcome", welcome),
+        ("crashed", crashed),
         ("words", words),
         ("fields", fields),
         ("taps", taps),
@@ -122,6 +125,9 @@ pub fn run(port: u16) -> Result<()> {
         ("programs", programs),
         ("saving", saving),
         ("quick", quick),
+        ("after-page", after_page),
+        ("back-forward", back_forward),
+        ("reload-crashed", reload_crashed),
         ("sleeping", sleeping),
         ("drafts", drafts),
         ("small", small),
@@ -289,7 +295,7 @@ fn lists(port: u16) -> Result<Checks> {
     }
     it.try_out(
         "a section",
-        &["Start and search"],
+        &["Start and updates"],
         "screen",
         "screen Settings",
     )?;
@@ -349,6 +355,92 @@ fn lists(port: u16) -> Result<Checks> {
 
 fn strip(port: u16) -> Result<Checks> {
     along_the_top(port, true)
+}
+
+/// The sidebar is pulled wider, narrower and down to icons, and stays so.
+fn side(port: u16) -> Result<Checks> {
+    let mut desk = Desk::new(port, &["article", "story", "links"])?;
+    let it = &mut desk;
+    it.test.run(&["pin 3 on", "select 1"])?;
+    it.test.log.quiet(&it.test.dash, 700);
+    let edge = |it: &mut Desk, wide: i32| it.hand.on_screen(wide - 2, 400);
+    let mut wide = 228;
+    // To where the pointer lets go of the edge, and what is left then.
+    for (what, to, wanted) in [
+        ("pulled out", 330, "side names 330"),
+        ("pulled in", 190, "side names 190"),
+        ("pulled in too far", 150, "side names 168"),
+        ("down to icons", 70, "side icons 56"),
+        ("out of the icons", 260, "side names 260"),
+        ("pulled over half of the window", 900, "side names 420"),
+    ] {
+        let (from, end) = (edge(it, wide)?, edge(it, to)?);
+        it.hand.drag(from, end)?;
+        it.test.log.quiet(&it.test.dash, 600);
+        let seen = it.test.is("side")?;
+        wide = seen.rsplit(' ').next().unwrap_or_default().parse()?;
+        it.check(what, seen, wanted);
+    }
+    it.try_out(
+        "a tab in the wide one",
+        &["tab:A story"],
+        "tab ",
+        "tab 2 of 3",
+    )?;
+    it.try_out(
+        "the button for icons",
+        &["button:Show icons only"],
+        "side",
+        "side icons 56",
+    )?;
+    it.try_out(
+        "a tab in the narrow one",
+        &["tab:Article"],
+        "tab ",
+        "tab 1 of 3",
+    )?;
+    it.try_out("a pinned one there", &["tab:links"], "tab ", "tab 3 of 3")?;
+    // The whole name, beside the tab.
+    let windows = |it: &Desk| windows_of(&[it.test.dash.running.id()]).len();
+    let page = it.hand.on_screen(600, 500)?;
+    it.hand.jump_to(page.0, page.1)?;
+    it.test.log.quiet(&it.test.dash, 700);
+    let before = windows(it);
+    let (x, y) = it.hand.find("tab:A story")?.middle();
+    it.hand.point(x - 3, y)?;
+    it.hand.point(x, y)?;
+    it.test.log.quiet(&it.test.dash, 1500);
+    let named = windows(it) > before;
+    it.check(
+        "pointing at an icon tells its name",
+        named.to_string(),
+        "true",
+    );
+    it.hand.jump_to(page.0, page.1)?;
+    it.test.log.quiet(&it.test.dash, 500);
+    it.try_out("the plus there", &["button:New tab"], "tab ", "tab 4 of 4")?;
+    it.hand.press_at(x, y, Button::Middle)?;
+    it.test.log.quiet(&it.test.dash, 700);
+    let seen = it.test.is("tab ")?;
+    it.check("a middle click closes one there", seen, "tab 4 of 3");
+
+    // It comes back like this.
+    desk = again(desk, port)?;
+    let it = &mut desk;
+    let seen = it.test.is("side")?;
+    it.check("after a restart", seen, "side icons 56");
+    const CTRL: u16 = 0x11;
+    const SHIFT: u16 = 0x10;
+    it.hand.chord(&[CTRL, SHIFT], u16::from(b'B'))?;
+    it.test.log.quiet(&it.test.dash, 600);
+    let seen = it.test.is("side")?;
+    it.check("the shortcut brings the names back", seen, "side names 420");
+    // A smaller window keeps room for the page.
+    it.test.run(&["resize 700 700"])?;
+    it.test.log.quiet(&it.test.dash, 700);
+    let seen = it.test.is("side")?;
+    it.check("in a small window", seen, "side names 248");
+    desk.end()
 }
 
 /// A window that is too narrow for the sidebar.
@@ -962,6 +1054,154 @@ fn scrolling(port: u16) -> Result<Checks> {
     desk.end()
 }
 
+/// A page that does not answer is asked to close, and then its engine crashes.
+fn crashed(port: u16) -> Result<Checks> {
+    let mut desk = Desk::new(port, &["article", "hang"])?;
+    let it = &mut desk;
+    it.test.run(&["companion off", "select 2"])?;
+    let field = it.hand.on_screen(300, 70)?;
+    it.hand.press_at(field.0, field.1, Button::Left)?;
+    it.hand.key(u16::from(b'A'))?;
+    it.test.wait("title 2 hanging")?;
+    it.test.log.quiet(&it.test.dash, 400);
+    it.test.tell("close 2")?;
+    it.test.tell("test-fail page")?;
+    it.test.log.quiet(&it.test.dash, 3000);
+    let tabs = it.test.is("tab ")?;
+    it.check(
+        "the tab is closed after its page crashed",
+        tabs,
+        "tab 1 of 1",
+    );
+    desk.end()
+}
+
+/// One press on "Reload page" brings a crashed page back: a slow one, one that comes together with
+/// the pointer, and with the keyboard in the page before.
+fn reload_crashed(port: u16) -> Result<Checks> {
+    let mut desk = Desk::new(port, &["article", "story"])?;
+    let it = &mut desk;
+    it.test.run(&["companion off", "select 1"])?;
+    let page = it.hand.find("Article - Web content")?.middle();
+    for time in 0..12 {
+        let (slow, wait) = (time % 2 == 0, [100, 1000, 3000][time / 2 % 3]);
+        it.hand.arrive(page.0, page.1, Button::Left, 1)?;
+        it.test.log.quiet(&it.test.dash, 300);
+        it.test.tell("test-fail page")?;
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while !it.there("button:Reload page")? && std::time::Instant::now() < end {
+            it.test.log.quiet(&it.test.dash, 50);
+        }
+        it.test.log.quiet(&it.test.dash, wait);
+        let (x, y) = it.hand.find("button:Reload page")?.middle();
+        if slow {
+            it.hand.press_at(x, y, Button::Left)?;
+        } else {
+            it.hand.arrive(x, y, Button::Left, 1)?;
+        }
+        it.test.log.quiet(&it.test.dash, 2500);
+        let back = !it.there("button:Reload page")? && it.there("Article - Web content")?;
+        println!("slow {slow}, {wait} ms after the crash: back {back}");
+        it.check("one press", back.to_string(), "true");
+    }
+    desk.end()
+}
+
+/// The first steps ask about ads, download nothing before the answer, and can be left.
+fn welcome(port: u16) -> Result<Checks> {
+    let mut desk = Desk::new(port, &["article"])?;
+    let it = &mut desk;
+    // Not the real file, so nothing is installed from here.
+    let wrong = format!("blocker-address http://127.0.0.1:{port}/article");
+    it.test.run(&["companion off", &wrong, "new-tab"])?;
+    let asked = |it: &mut Desk| {
+        let seen = it.test.log.0.iter();
+        seen.filter(|line| line.starts_with("blocking ")).count()
+    };
+    for name in ["button:Next", "button:Next"] {
+        it.hand.press(name)?;
+        it.test.log.quiet(&it.test.dash, 500);
+    }
+    let there = it.there("Yes, block them")?;
+    it.check("it asks about ads", there.to_string(), "true");
+    let before = asked(it);
+    it.check("and has not downloaded anything", before.to_string(), "0");
+    // Without touching anything: "Yes" is chosen.
+    it.hand.press("button:Next")?;
+    it.test.wait("blocking ")?;
+    it.test.log.quiet(&it.test.dash, 500);
+    let told = it.there("Ad blocking is off")?;
+    it.check(
+        "it tells that the file was not right",
+        told.to_string(),
+        "true",
+    );
+    let skip = it.there("button:Skip")? || it.there("button:Start browsing")?;
+    it.check("the last step can be left", skip.to_string(), "true");
+    let mut checks = desk.end()?;
+
+    let mut desk = Desk::new(port, &["article"])?;
+    let it = &mut desk;
+    it.test.run(&["companion off", &wrong, "new-tab"])?;
+    for name in [
+        "button:Next",
+        "button:Next",
+        "No, leave pages",
+        "button:Next",
+    ] {
+        it.hand.press(name)?;
+        it.test.log.quiet(&it.test.dash, 500);
+    }
+    it.test.log.quiet(&it.test.dash, 1500);
+    let after = asked(it);
+    it.check("\"No\" downloads nothing", after.to_string(), "0");
+    checks.extend(desk.end()?);
+
+    // Chrome is still open: what can be done about it is in view, without scrolling.
+    let (home, others) = (Profile::new()?, Profile::new()?);
+    let running = crate::moving::some_browsers(&others.0, 100)?;
+    let from = others.0.display().to_string();
+    let test = Test::start_with(port, &home.0, &["--browsers-from", &from])?;
+    let hand = Hand::new(test.dash.running.id())?;
+    let mut desk = Desk {
+        home,
+        test,
+        hand,
+        checks: Checks::new(),
+    };
+    let it = &mut desk;
+    it.test.run(&["companion off"])?;
+    for name in [
+        "button:Next",
+        "button:Next",
+        "No, leave pages",
+        "button:Next",
+    ] {
+        it.hand.press(name)?;
+        it.test.log.quiet(&it.test.dash, 500);
+    }
+    for (what, name, wanted) in [
+        ("Chrome is still open", "Look at Chrome, Home", "Locked"),
+        ("\"Try again\" is in view", "button:Try again", "Locked"),
+        (
+            "so is the way without tabs",
+            "Bring the rest without",
+            "Did not come: Chrome was still open",
+        ),
+    ] {
+        it.hand.press(name)?;
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut seen = String::new();
+        while !seen.contains(wanted) && std::time::Instant::now() < end {
+            seen = it.test.log.wait_long(&it.test.dash, "moving ", 20)?;
+        }
+        it.check(what, seen.contains(wanted).to_string(), "true");
+    }
+    drop(running);
+    checks.extend(desk.end()?);
+    Ok(checks)
+}
+
 /// What was typed stays, and one row of a list is marked.
 fn words(port: u16) -> Result<Checks> {
     let mut desk = Desk::new(port, &["article"])?;
@@ -1484,6 +1724,11 @@ fn everyday_keys(port: u16) -> Result<Checks> {
             let wanted = wanted.rsplit(' ').next().unwrap_or_default();
             let tab = it.test.is("tab ")?;
             println!("  {in_page} {name}: {about}{seen}, {tab}");
+            // It stays a failure. This only tells a key that was lost from a page that was slow.
+            if seen != wanted {
+                it.test.log.quiet(&it.test.dash, 3000);
+                println!("    after 3 s more: {}", it.test.is(about)?);
+            }
             checks.push((name, seen.to_owned(), wanted));
         }
         // Everything again, also what was kept.
@@ -1495,6 +1740,41 @@ fn everyday_keys(port: u16) -> Result<Checks> {
         checks.append(&mut desk.end()?);
     }
     Ok(checks)
+}
+
+/// The keys for back and forward in a page, again and again, and how long the page takes.
+fn back_forward(port: u16) -> Result<Checks> {
+    let mut desk = Desk::new(port, &["basics"])?;
+    let it = &mut desk;
+    it.test.run(&["companion off", "go HERE/story"])?;
+    let page = it.hand.find("A story - Web content")?.place;
+    let mut slowest = 0;
+    let mut lost = 0;
+    for round in 1..=30 {
+        for (name, key, wanted) in [("back", 0xA6, "basics"), ("forward", 0xA7, "story")] {
+            it.hand
+                .press_at(page[0] + 400, page[1] + 500, Button::Left)?;
+            it.test.log.quiet(&it.test.dash, 200);
+            let theirs = it.hand.keyboard_is_in_page()?;
+            let start = std::time::Instant::now();
+            it.hand.chord(&[], key)?;
+            while !it.test.is("at ")?.ends_with(wanted) && start.elapsed().as_secs() < 6 {
+                it.test.log.quiet(&it.test.dash, 20);
+            }
+            let took = start.elapsed().as_millis();
+            slowest = slowest.max(took);
+            if took > 700 {
+                println!("{round} {name}: {took} ms, the page had the keyboard: {theirs}");
+            }
+            if took >= 6000 {
+                lost += 1;
+                it.test.run(&[&format!("go HERE/{wanted}")])?;
+            }
+        }
+    }
+    println!("slowest {slowest} ms");
+    it.check("keys that were lost", lost.to_string(), "0");
+    desk.end()
 }
 
 /// Links with each button, the buttons at the side of the mouse, and what the menus offer.
@@ -2118,6 +2398,57 @@ fn quick(port: u16) -> Result<Checks> {
         }
     }
     desk.end()
+}
+
+/// A click in the page, and at once one click on a button of the title bar. The pointer jumps
+/// there, and press and release come together.
+fn after_page(port: u16) -> Result<Checks> {
+    let mut desk = Desk::new(port, &["article"])?;
+    let it = &mut desk;
+    it.test.run(&["companion off"])?;
+    let page = it.hand.find("Article - Web content")?.middle();
+    for wait in [0, 20, 60, 150, 400, 1500] {
+        for time in 1..=3 {
+            let (x, y) = it.hand.find("button:Menu")?.middle();
+            it.hand.arrive(page.0, page.1, Button::Left, 1)?;
+            std::thread::sleep(Duration::from_millis(wait));
+            if wait >= 400 {
+                let focus = it.test.is("focus")?;
+                it.check("the page has the keyboard", focus, "focus page");
+                let theirs = it.hand.keyboard_is_in_page()?;
+                it.check("Windows says so too", theirs.to_string(), "true");
+            }
+            it.hand.arrive(x, y, Button::Left, 1)?;
+            it.test.log.quiet(&it.test.dash, 500);
+            let seen = it.test.is("menu")?;
+            println!("menu, {wait} ms after the page, {time}: {seen}");
+            it.check("the three dots", seen, "menu true");
+            it.test.run(&["keys escape"])?;
+            it.test.log.quiet(&it.test.dash, 300);
+
+            let (x, y) = it.hand.find("Maximize")?.middle();
+            let was = it.hand.shape()?;
+            it.hand.arrive(page.0, page.1, Button::Left, 1)?;
+            std::thread::sleep(Duration::from_millis(wait));
+            it.hand.arrive_button(x, y)?;
+            it.test.log.quiet(&it.test.dash, 600);
+            let now = it.hand.shape()?;
+            println!("maximize, {wait} ms after the page, {time}: {was} then {now}");
+            it.check("a button of the window", (was != now).to_string(), "true");
+            it.hand.show_normal()?;
+            it.test.log.quiet(&it.test.dash, 400);
+        }
+    }
+    let (x, y) = it.hand.find("Close")?.middle();
+    it.hand.arrive(page.0, page.1, Button::Left, 1)?;
+    it.hand.arrive_button(x, y)?;
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while it.test.dash.running.child.try_wait()?.is_none() && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let closed = it.test.dash.running.child.try_wait()?.is_some();
+    it.check("the cross", closed.to_string(), "true");
+    Ok(std::mem::take(&mut desk.checks))
 }
 
 /// The path of a file stays on this PC: no search, and no row that would be one. The names here

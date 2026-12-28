@@ -160,6 +160,8 @@ impl BrowserWindow {
         if !private {
             self.graphics.restarts = true;
             self.quit(window, cx);
+        } else {
+            self.update_must_wait(window, cx);
         }
         cx.notify();
     }
@@ -168,7 +170,10 @@ impl BrowserWindow {
     pub(super) fn will_start_again(&mut self) {
         if self.graphics.restarts {
             self.save_setting(AGAIN, "yes");
-            self.send(Action::StartAgain);
+            self.send(match self.updates.installs {
+                true => Action::Install,
+                false => Action::StartAgain,
+            });
         }
     }
 

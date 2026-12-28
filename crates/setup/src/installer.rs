@@ -2,8 +2,6 @@
 
 use std::{
     fs, io,
-    path::Path,
-    process::Command,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -12,17 +10,16 @@ use std::{
 };
 
 use windows::{
-    Win32::UI::{
-        Shell::ShellExecuteW,
-        WindowsAndMessaging::{AllowSetForegroundWindow, SW_SHOWNORMAL},
-    },
+    Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
     core::{HSTRING, PCWSTR, w},
 };
 
 use crate::{
-    Found, Job, PROGRAM, Trouble, VERSION, Wishes, bo, data, engine, folder_from, folder_in, found,
-    install,
+    Found, Job, Trouble, VERSION, Wishes, bo,
+    careful::{self, Phase},
+    engine, folder_from, folder_in, found,
     pack::Packed,
+    running,
     window::{Event, Options, Reporter, View, Window},
 };
 
@@ -37,7 +34,9 @@ pub struct World {
 
 #[derive(Debug)]
 pub enum News {
-    Progress(u32),
+    /// Whether dash has closed.
+    Closed(bool),
+    Progress(Phase, u32),
     Installed(Result<Option<String>, Trouble>),
     /// Nothing: Microsoft's installer works, and does not say how far it is.
     Engine(Option<u32>),
@@ -49,7 +48,9 @@ pub enum Step {
     Start,
     /// With what is wrong with them.
     Options(Option<Trouble>),
-    Working(u32),
+    /// dash is open and may be asking something.
+    Closing,
+    Working(Phase, u32),
     Failed(Trouble),
     /// With what did not work.
     Done(Option<String>),
@@ -62,23 +63,27 @@ pub struct Installer {
     world: World,
     pub wishes: Wishes,
     pub found: Option<Found>,
-    pub has_data: bool,
+    /// dash was open, and is again afterwards.
+    pub is_open: bool,
     pub step: Step,
     note: Option<String>,
     stop: Arc<AtomicBool>,
+    ask_again: Arc<AtomicBool>,
 }
 
 impl Installer {
     pub fn new(world: World) -> Result<Self, Trouble> {
         let found = found();
+        let wishes = Wishes::new(found.as_ref())?;
         Ok(Self {
             world,
-            wishes: Wishes::new(found.as_ref())?,
+            is_open: running::is_open(&wishes.folder, wishes.data.as_deref()),
+            wishes,
             found,
-            has_data: !data().is_empty(),
             step: Step::Start,
             note: None,
             stop: Arc::default(),
+            ask_again: Arc::default(),
         })
     }
 
@@ -99,21 +104,28 @@ impl Installer {
                 View {
                     title: "Update dash".into(),
                     text: format!("{first}\nYour tabs, history, passwords and settings all stay."),
-                    main: some("Update"),
-                    other: some("Options"),
+                    main: some(if self.is_open {
+                        "Close dash and update"
+                    } else {
+                        "Update"
+                    }),
                     ..bare
                 }
             }
             Step::Start => View {
                 title: "Install dash".into(),
-                text: if self.has_data {
-                    "A small web browser, with Bo beside your tabs.\nYour tabs and settings from \
-                     before are still here."
+                text: if self.wishes.data.is_some() {
+                    "You have used dash on this PC before, perhaps the portable one. Its tabs, \
+                     bookmarks, passwords and settings are taken over."
                         .into()
                 } else {
                     "A small web browser, with Bo beside your tabs.".into()
                 },
-                main: some("Install"),
+                main: some(if self.is_open {
+                    "Close dash and install"
+                } else {
+                    "Install"
+                }),
                 other: some("Options"),
                 ..bare
             },
@@ -135,7 +147,22 @@ impl Installer {
                     ..bare
                 }
             }
-            Step::Working(progress) => View {
+            Step::Closing => View {
+                title: "Closing dash".into(),
+                text: "If a page, a call or a download needs you, dash asks first. Answer in its \
+                       window. Nothing is closed by force."
+                    .into(),
+                main: some("Ask dash again"),
+                other: some("Cancel"),
+                ..bare
+            },
+            Step::Working(Phase::Starting, _) => View {
+                bo: bo::BRINGS,
+                title: "Starting dash".into(),
+                text: "If the new version has a problem, the earlier one comes back.".into(),
+                ..bare
+            },
+            Step::Working(phase, progress) => View {
                 bo: bo::BRINGS,
                 title: if is_update {
                     "Updating dash"
@@ -143,6 +170,11 @@ impl Installer {
                     "Installing dash"
                 }
                 .into(),
+                text: if *phase == Phase::Copying {
+                    "Making a safe copy of your data…".into()
+                } else {
+                    String::new()
+                },
                 other: some("Cancel"),
                 progress: Some(*progress),
                 ..bare
@@ -151,7 +183,10 @@ impl Installer {
                 let can_move = !is_update;
                 let (title, text) = trouble.words(can_move);
                 let (main, other) = match trouble {
-                    Trouble::Damaged => ("Close", None),
+                    Trouble::Damaged | Trouble::Older | Trouble::NoWayBack(..) => ("Close", None),
+                    Trouble::DidNotStart { is_back: true } => ("Start dash", some("Close")),
+                    Trouble::DidNotStart { is_back: false } => ("Close", None),
+                    Trouble::Open => ("Close dash and go on", some("Close")),
                     Trouble::Stopped => ("Start again", some("Close")),
                     it if can_move && it.is_about_the_folder() => ("Try again", some("Options")),
                     _ => ("Try again", some("Close")),
@@ -233,16 +268,51 @@ impl Installer {
         }
     }
 
+    /// Whether dash starts by itself at the end, so that it can be seen whether it does.
+    fn starts_dash(&self) -> bool {
+        self.found.is_some() || self.is_open
+    }
+
+    /// Closes dash first, if it is open.
     fn begin(&mut self, reporter: Reporter<News>) {
-        self.step = Step::Working(0);
         self.stop = Arc::default();
-        let (world, wishes, stop) = (self.world, self.wishes.clone(), self.stop.clone());
+        let (wishes, stop) = (self.wishes.clone(), self.stop.clone());
+        let data = wishes.data.as_deref();
+        if running::is_open(&wishes.folder, data) {
+            self.is_open = true;
+            self.step = Step::Closing;
+            let again = self.ask_again.clone();
+            thread::spawn(move || {
+                let data = wishes.data.as_deref();
+                let closed = running::ask_to_close(&wishes.folder, data, &stop, &again);
+                reporter.send(News::Closed(closed));
+            });
+            return;
+        }
+        let first = match data {
+            Some(_) => Phase::Copying,
+            None => Phase::Installing,
+        };
+        self.step = Step::Working(first, 0);
+        let (world, found, starts) = (self.world, self.found.clone(), self.starts_dash());
         thread::spawn(move || {
-            let done = put(&world, &wishes, &stop, &|part| {
-                reporter.send(News::Progress(part));
+            let tell = |phase, part| reporter.send(News::Progress(phase, part));
+            let done = put(&world, found.as_ref(), &wishes, &stop, &tell);
+            let done = done.and_then(|note| {
+                if starts && (world.has_engine)() {
+                    careful::first_start(&wishes, &tell)?;
+                }
+                Ok(note)
             });
             reporter.send(News::Installed(done));
         });
+    }
+
+    /// dash itself has started this setup after its own questions, and is closing.
+    pub fn go_on(&mut self, window: &Window<News>) {
+        self.is_open = true;
+        self.begin(window.reporter());
+        window.show(self.view());
     }
 
     fn get_engine(&mut self, reporter: Reporter<News>) {
@@ -265,7 +335,17 @@ impl Installer {
     /// Returns whether the window stays open.
     pub fn on(&mut self, window: &Window<News>, event: Event<News>) -> bool {
         match (event, self.step.clone()) {
-            (Event::Close | Event::Other, Step::Working(_)) => {
+            // Now it is dash's turn, and it takes a moment only.
+            (Event::Close | Event::Other, Step::Working(Phase::Starting, _)) => return true,
+            (Event::Close | Event::Other, Step::Closing) => {
+                self.stop.store(true, Ordering::Relaxed);
+                self.step = Step::Start;
+            }
+            (Event::Main, Step::Closing) => {
+                self.ask_again.store(true, Ordering::Relaxed);
+                return true;
+            }
+            (Event::Close | Event::Other, Step::Working(..)) => {
                 // The answer comes as soon as everything is as before.
                 self.stop.store(true, Ordering::Relaxed);
                 return true;
@@ -273,7 +353,11 @@ impl Installer {
             (Event::Close, _) => return false,
 
             (Event::Main, Step::Start) => self.begin(window.reporter()),
-            (Event::Other, Step::Start) => self.step = Step::Options(None),
+            (Event::Other, Step::Start) if self.found.is_none() => {
+                self.step = Step::Options(None);
+            }
+            // Escape on the page with one button.
+            (Event::Other, Step::Start) => return false,
 
             (Event::Change, Step::Options(_)) => {
                 if let Some(folder) = window.pick_folder() {
@@ -304,7 +388,20 @@ impl Installer {
             }
             (Event::Other, Step::Options(_)) => self.step = Step::Start,
 
-            (Event::Main, Step::Failed(Trouble::Damaged)) => return false,
+            (Event::Main, Step::Failed(Trouble::DidNotStart { is_back: true })) => {
+                // The earlier one. It has nobody to report to.
+                let _ = careful::start(&self.wishes.folder);
+                return false;
+            }
+            (
+                Event::Main,
+                Step::Failed(
+                    Trouble::Damaged
+                    | Trouble::Older
+                    | Trouble::NoWayBack(..)
+                    | Trouble::DidNotStart { .. },
+                ),
+            ) => return false,
             (Event::Main, Step::Failed(_)) => self.begin(window.reporter()),
             (Event::Other, Step::Failed(trouble)) => {
                 if self.found.is_some() || !trouble.is_about_the_folder() {
@@ -313,10 +410,16 @@ impl Installer {
                 self.step = Step::Options(None);
             }
 
-            (Event::Main, Step::Done(_)) => match start(&self.wishes.folder) {
-                Ok(()) => return false,
-                Err(error) => self.step = Step::Done(Some(format!("Windows says: {error}"))),
-            },
+            (Event::Main, Step::Done(_)) => {
+                let (reporter, wishes) = (window.reporter(), self.wishes.clone());
+                self.step = Step::Working(Phase::Starting, 0);
+                self.note = None;
+                self.is_open = true;
+                thread::spawn(move || {
+                    let done = careful::first_start(&wishes, &|_, _| {});
+                    reporter.send(News::Installed(done.map(|()| None)));
+                });
+            }
             (Event::Other, Step::Done(_) | Step::EngineMissing | Step::GettingEngine(_)) => {
                 return false;
             }
@@ -333,10 +436,15 @@ impl Installer {
                 }
             }
 
-            (Event::News(News::Progress(part)), Step::Working(_)) => {
-                self.step = Step::Working(part)
+            (Event::News(News::Closed(true)), Step::Closing) => self.begin(window.reporter()),
+            (Event::News(News::Progress(phase, part)), Step::Working(..)) => {
+                self.step = Step::Working(phase, part);
             }
             (Event::News(News::Installed(Ok(note))), _) => {
+                // dash is on the screen and has the word.
+                if self.starts_dash() && note.is_none() && (self.world.has_engine)() {
+                    return false;
+                }
                 self.note = note;
                 self.finish();
             }
@@ -354,28 +462,25 @@ impl Installer {
 /// Installs, and says in thousandths how much is written.
 pub fn put(
     world: &World,
+    found: Option<&Found>,
     wishes: &Wishes,
     stop: &AtomicBool,
-    progress: &dyn Fn(u32),
+    tell: &dyn Fn(Phase, u32),
 ) -> Result<Option<String>, Trouble> {
-    install(
+    careful::replace(
+        found,
         wishes,
         &Job {
             files: world.files,
-            progress: &|done, total| progress((done as u64 * 1000 / total.max(1) as u64) as u32),
+            progress: &|done, total| {
+                let part = (done as u64 * 1000 / total.max(1) as u64) as u32;
+                tell(Phase::Installing, part);
+            },
             stop,
             write: &world.write,
         },
+        tell,
     )
-}
-
-fn start(folder: &Path) -> io::Result<()> {
-    let dash = Command::new(folder.join(PROGRAM))
-        .current_dir(folder)
-        .spawn()?;
-    // SAFETY: Only a number. dash may come to the front, because the user has asked for it.
-    let _ = unsafe { AllowSetForegroundWindow(dash.id()) };
-    Ok(())
 }
 
 fn open_page(window: &Window<News>) {
@@ -420,18 +525,21 @@ mod tests {
         })
         .unwrap();
         installer.found = None;
+        installer.is_open = false;
+        // Never the data of whoever runs the tests.
+        assert_eq!(installer.wishes.data, None);
         installer.wishes.folder = folder.clone();
         installer.wishes.start_menu = false;
         let window = Window::new("a test", None).unwrap();
         window.show(installer.view());
         assert!(installer.on(&window, Event::Main));
-        assert_eq!(installer.step, Step::Working(0));
+        assert_eq!(installer.step, Step::Working(Phase::Installing, 0));
         if stop {
             assert!(installer.on(&window, Event::Other));
         }
         window.run(|window, event| {
             assert!(installer.on(window, event));
-            matches!(installer.step, Step::Working(_))
+            matches!(installer.step, Step::Working(..))
         });
         assert!(!folder.exists());
         installer.step

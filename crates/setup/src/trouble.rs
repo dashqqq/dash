@@ -14,6 +14,16 @@ pub enum Trouble {
     /// Something reads or writes the data.
     DataOpen,
     Full(PathBuf),
+    /// The safe copy of the data needs so many bytes.
+    NoRoomForCopy(PathBuf, u64),
+    /// A newer version is installed.
+    Older,
+    /// The new version did not start. The data is as before, and mostly the version too.
+    DidNotStart {
+        is_back: bool,
+    },
+    /// Neither did the way back work. Both copies are here.
+    NoWayBack(PathBuf, String),
     Denied(PathBuf),
     Gone(PathBuf),
     /// Another program has this file open.
@@ -71,6 +81,40 @@ impl Trouble {
             Self::Open => (
                 "dash is still open",
                 "Close all windows of dash. Then press “Try again”.".into(),
+            ),
+            Self::NoRoomForCopy(place, bytes) => (
+                "The disk is too full",
+                format!(
+                    "Before an update, dash makes a safe copy of your data. That needs about {} MB on \
+                     drive {}. Delete something that you don't need, and try again.\nNothing was \
+                     changed.",
+                    bytes >> 20,
+                    drive(place)
+                ),
+            ),
+            Self::Older => (
+                "You have a newer dash",
+                "This setup is older than the dash on this PC, so nothing was changed.".into(),
+            ),
+            Self::DidNotStart { is_back: true } => (
+                "The new version didn't start",
+                "Your earlier version is back, with all your tabs and data as before the update.\n\
+                 Please tell us on GitHub what happened."
+                    .into(),
+            ),
+            Self::DidNotStart { is_back: false } => (
+                "dash didn't start",
+                "Your data is as before, and the dash that you used until now still works.\nPlease tell \
+                 us on GitHub what happened."
+                    .into(),
+            ),
+            Self::NoWayBack(place, why) => (
+                "The update didn't work",
+                format!(
+                    "Your data is safe in this folder:\n{}\nDon't delete it. Close all programs and start \
+                     this setup again. {why}",
+                    place.display()
+                ),
             ),
             Self::DataOpen => (
                 "Your data is in use",

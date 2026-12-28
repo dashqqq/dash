@@ -41,7 +41,7 @@ const ACCENT: &str = "accent";
 const SCENES: &str = "scenes";
 const ENGINE: &str = "search-engine";
 const OWN_ENGINE: &str = "search-engine-own";
-const START: &str = "start-with";
+pub(super) const START: &str = "start-with";
 const SECTION: &str = "settings-section";
 const PASSWORDS: &str = "save-passwords";
 const AUTOFILL: &str = "fill-forms";
@@ -123,6 +123,9 @@ pub(super) struct Choices {
     pub scenes: bool,
     /// The first steps: which one, and whether the facts are open.
     pub step: usize,
+    /// What is chosen about ads in the first steps, and whether the user went on with it.
+    pub ads: bool,
+    pub ads_answered: bool,
     pub facts: bool,
     /// The companion whose picture is pointed at, and since when.
     greets: Option<(Kind, Instant)>,
@@ -209,6 +212,8 @@ impl Choices {
             own_engine: cx.new(|cx| TextInput::new("https://example.com/search?q=%s", cx)),
             scenes: setting(SCENES).as_deref() != Some("off"),
             step: 0,
+            ads: true,
+            ads_answered: false,
             facts: false,
             greets: None,
             choosing_engine: false,
@@ -401,7 +406,7 @@ impl Section {
         match self {
             Self::Look => "Look",
             Self::Companion => "Companion",
-            Self::Start => "Start and search",
+            Self::Start => "Start and updates",
             Self::Moving => "Moving in",
             Self::Memory => "Memory and games",
             Self::Downloads => "Downloads",
@@ -603,10 +608,12 @@ impl BrowserWindow {
             }
             Setting::Delete(Data::Downloads) => {
                 self.clear_downloads(window, cx);
+                self.drop_safe_copy(cx);
                 self.choices.deleted = Some("The list of downloads is empty now.".into());
             }
             Setting::Delete(data) => {
                 self.forget_drafts(window, cx);
+                self.drop_safe_copy(cx);
                 self.delete_data(data);
             }
         }
@@ -910,7 +917,9 @@ impl BrowserWindow {
         let column = match chosen {
             Section::Look => column.children(self.look_section(theme, window, cx)),
             Section::Companion => column.children(self.companion_section(theme, window, cx)),
-            Section::Start => column.child(self.start_section(theme, window, cx)),
+            Section::Start => column
+                .child(self.start_section(theme, window, cx))
+                .children(self.updates_section(theme, window, cx)),
             Section::Moving => column
                 .child(section("Moving in", theme).child(self.moving_view(theme, window, cx)))
                 .child(
@@ -1207,38 +1216,50 @@ impl BrowserWindow {
 
         let glow = self.glow.is_some();
         let sidebar = self.chosen_layout == super::geometry::Layout::Vertical;
-        let window_part = section("Window", theme)
-            .child(
-                self.row(
-                    "Tabs in a sidebar",
-                    "Otherwise, and in a narrow window, along the top",
-                    theme,
-                    cx,
-                )
+        let slim = self.side.is_slim();
+        let window_part =
+            section("Window", theme)
                 .child(
-                    switch("sidebar-tabs", "Tabs in a sidebar", sidebar, theme).on_click(
-                        Self::on_click(cx, |this, window, cx| {
-                            this.run(Command::SwitchLayout, window, cx);
-                        }),
-                    ),
-                ),
-            )
-            .child(
-                self.row(
-                    "Video glow",
-                    "The frame takes on the colors of a playing video",
-                    theme,
-                    cx,
-                )
-                .child(
-                    switch("glow", "Video glow", glow, theme).on_click(Self::on_click(
+                    self.row(
+                        "Tabs in a sidebar",
+                        "Otherwise, and in a narrow window, along the top",
+                        theme,
                         cx,
-                        move |this, window, cx| {
-                            this.switch_glow(!glow, window, cx);
-                        },
-                    )),
-                ),
-            );
+                    )
+                    .child(
+                        switch("sidebar-tabs", "Tabs in a sidebar", sidebar, theme).on_click(
+                            Self::on_click(cx, |this, window, cx| {
+                                this.run(Command::SwitchLayout, window, cx);
+                            }),
+                        ),
+                    ),
+                )
+                .when(sidebar, |part| {
+                    let about = "Ctrl+Shift+B. You can also pull the edge of the sidebar.";
+                    part.child(self.row("Icons only", about, theme, cx).child(
+                        switch("sidebar-icons", "Icons only", slim, theme).on_click(
+                            Self::on_click(cx, |this, window, cx| {
+                                this.run(Command::SwitchSidebar, window, cx)
+                            }),
+                        ),
+                    ))
+                })
+                .child(
+                    self.row(
+                        "Video glow",
+                        "The frame takes on the colors of a playing video",
+                        theme,
+                        cx,
+                    )
+                    .child(
+                        switch("glow", "Video glow", glow, theme).on_click(Self::on_click(
+                            cx,
+                            move |this, window, cx| {
+                                this.switch_glow(!glow, window, cx);
+                            },
+                        )),
+                    ),
+                );
         vec![themes.into_any_element(), window_part.into_any_element()]
     }
 
@@ -2109,12 +2130,10 @@ impl BrowserWindow {
                 let trouble = self.blocker.trouble();
                 section
                     .child(
-                        self.row("Block ads and trackers", about, theme, cx).child(
-                            main_button("blocker-get", "Turn on", theme)
-                                .on_click(Self::on_click(cx, |this, _, cx| {
-                                    this.fetch_blocker(blocker::ADDRESS.into(), cx)
-                                })),
-                        ),
+                        self.row("Block ads and trackers", about, theme, cx)
+                            .child(main_button("blocker-get", "Turn on", theme).on_click(
+                                Self::on_click(cx, |this, _, cx| this.want_blocking(cx)),
+                            )),
                     )
                     .children(trouble.map(|words| {
                         // For someone who gets it from its page.

@@ -816,6 +816,8 @@ pub enum EngineEvent {
     Checked(ViewId, Option<PageCheck>),
     /// A large video plays in view, or no longer does.
     VideoChanged(ViewId, bool),
+    /// Any video of some size began to play, also one that nobody watches.
+    VideoBegan(ViewId),
     /// `None` if there is no video that can be read.
     ColorsRead(ViewId, Option<Colors>),
     /// The page as a tree, for the `markdown` crate. `None` if there is nothing, or the
@@ -982,6 +984,7 @@ impl EngineEvent {
             | Self::LeaveAnswered(id, _)
             | Self::Checked(id, _)
             | Self::VideoChanged(id, _)
+            | Self::VideoBegan(id)
             | Self::ColorsRead(id, _)
             | Self::PageRead { id, .. }
             | Self::LoginFilled(id, _)

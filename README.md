@@ -4,7 +4,7 @@ A web browser for Windows 10 and 11, with tabs that sleep and a small cat called
 It is written in Rust, draws its own interface with GPUI, and shows pages with Microsoft WebView2,
 the engine of Edge.
 
-> **This is an early test version, 0.1.0-beta.1.** It has been tested on one PC only and is not signed.
+> **This is an early test version, 0.1.0-beta.2.** It has been tested on one PC only and is not signed for Windows.
 > Keep your usual browser, and don't keep anything in dash that you couldn't lose.
 
 ![The first start of dash](docs/pictures/new-tab-light.png)
@@ -13,18 +13,19 @@ the engine of Edge.
 |---|---|
 | ![dash in dark colors](docs/pictures/pages-dark.png) | ![The setup window](docs/pictures/setup.png) |
 
-The pages in these pictures are made up.
+The pages in these pictures are made up. The pictures are from beta.1.
 
 ## What it does
 
 - **Tabs that sleep.** Tabs in the background are paused after 5 minutes, and their pages are closed after 15 to free memory. **When you go back to a
   closed one, it loads again**, and that takes as long as loading that page always takes. You can change both times. Tabs with sound, a call or a download are not paused. A tab with unsaved text is
   paused like the others, but its page is not closed.
-- Tabs in a sidebar or along the top, pinned tabs, and all tabs back after a restart
+- Tabs in a sidebar that you can resize or make narrow, or along the top, pinned tabs, and all tabs back after a restart
 - History, bookmarks with folders, and downloads that can be paused
 - Asks for each site before it may use the camera, the microphone, your location, notifications or the clipboard
 - Private windows
 - Ad blocking with uBlock Origin Lite, which dash downloads when you turn it on ([how](docs/UBLOCK.md))
+- Looks once a day for a new version, and installs it when you agree. You can turn that off ([how it works](docs/UPDATES.md))
 - A task manager (Shift+Esc) with the memory and processor use of each tab
 - Finds out why a site does not load
 - Brings bookmarks, history and open tabs from another browser
@@ -35,13 +36,17 @@ separate window of dash ([how](docs/AGENT.md)). Please leave both off for now.
 
 ## Install
 
+**Already have dash? Just start the new setup. Everything stays.** Only a download that is not finished has to be started again; dash asks before.
+
+**The portable beta.1 has a security fault:** a false Windows library in the same folder as `dash.exe` could run together with it. Please change to beta.2, in a new, empty folder.
+
 You need Windows 10 or 11, 64 bit. Not sure which file to take? Take Setup. Both files are on the
 [Releases](https://github.com/dashqqq/dash/releases) page. Each is about 10 MB, and dash then takes about 25 MB on the disk.
 
 | File | What to do |
 |---|---|
-| `dash-0.1.0-beta.1-setup.exe` | Start it and press "Install". dash is then in the Start menu. It needs no administrator rights |
-| `dash-0.1.0-beta.1-portable.zip` | Right-click it, choose "Extract All", and start `dash.exe` in the new folder |
+| `dash-0.1.0-beta.2-setup.exe` | Start it and press "Install". dash is then in the Start menu. It needs no administrator rights |
+| `dash-0.1.0-beta.2-portable.zip` | Right-click it, choose "Extract All", and start `dash.exe` in the new folder |
 
 **Setup and Portable share the same data.** Both keep tabs, history and settings in `%LOCALAPPDATA%\dash`. So you see the same tabs in
 both, and deleting the data of one deletes it for the other.
@@ -51,7 +56,7 @@ Microsoft. With Portable, open [Microsoft's page](https://developer.microsoft.co
 
 ### Step by step, with the warnings that you will probably see
 
-dash is not signed, and few people have downloaded it. So your browser and Windows don't know it.
+dash is not signed for Windows, and few people have downloaded it. So your browser and Windows don't know it.
 
 1. **Download the file.** Your browser may say that it "isn't commonly downloaded" or could be dangerous, and hold it back. If you got it from the page above,
    choose "Keep" in the list of downloads. **Don't start it yet.**
@@ -68,10 +73,10 @@ This compares your file with the one that was published. Open PowerShell from th
 cd "$HOME\Downloads"
 ```
 ```powershell
-$should = "1a8673c03239648430915a186dfbda6114ab4d76fba1c801b7b3d08e23c410fc"
+$should = "1f1b7336351de93229dc4a64f27b7d3919d76ded40f47e862b7d8f28f9ebac10"
 ```
 ```powershell
-(Get-FileHash .\dash-0.1.0-beta.1-setup.exe -Algorithm SHA256).Hash -eq $should
+(Get-FileHash .\dash-0.1.0-beta.2-setup.exe -Algorithm SHA256).Hash -eq $should
 ```
 
 | You see | It means |
@@ -81,14 +86,19 @@ $should = "1a8673c03239648430915a186dfbda6114ab4d76fba1c801b7b3d08e23c410fc"
 | Only `False` | It is another file. Delete it, and don't start it |
 
 For the portable zip, use its name in the last line and this number in the second:
-`3849e6ca2f35c93a2dacd4b3cd1c56ca908d5119aae4cbc391bd64b62442f774`
+`1a0be2758f42a6629ae85685931a06a1a1989a12d8e182f6cc17820cb521e22a`
 
 The file `SHA256SUMS.txt` beside the downloads has the same numbers. This check finds a broken or exchanged download. It does not
 prove who made the file.
 
 ### Update
 
-dash does not update by itself. Close dash, then start the new Setup; or replace the folder of the portable version. Your tabs, history and settings stay.
+- **Setup:** dash says when there is a new version. Press "Update now", and "Restart now" when it is ready. You can also start the new Setup yourself. It makes a safe copy of your data first, and
+  brings the old version back if the new one doesn't start.
+- **Portable:** dash says when there is a new version and opens the page. Close dash, extract the new zip into a new, empty folder, and delete the old one.
+- **From beta.1:** it does not look for new versions yet. Get beta.2 once by hand.
+
+Your tabs, history and settings stay.
 
 ### Remove
 
@@ -98,7 +108,7 @@ dash does not update by itself. Close dash, then start the new Setup; or replace
 
 ### Without a window
 
-`dash-0.1.0-beta.1-setup.exe --silent`, with `--folder=C:\some\folder`, `--desktop` or `--no-start-menu` if you like.
+`dash-0.1.0-beta.2-setup.exe --silent`, with `--folder=C:\some\folder`, `--desktop` or `--no-start-menu` if you like.
 It ends with 0: installed, 1: failed, 2: dash is open, 3: installed, but WebView2 is missing.
 `dash-uninstall.exe --silent` keeps your data; with `--delete-data` it deletes it.
 
@@ -107,14 +117,14 @@ It ends with 0: installed, 1: failed, 2: dash is open, 3: installed, but WebView
 - dash can't be the standard browser, and can't open files from your PC, such as a PDF.
 - There is only one normal window. Ctrl+Shift+N opens a private one.
 - You can't drop links or files on the tabs or the address bar.
-- It doesn't update by itself, and doesn't share anything with your phone or another PC.
+- It doesn't share anything with your phone or another PC.
 - It can't translate pages, and has no extensions.
 - Netflix and other protected video have not been tested.
 
 Known faults:
 
 - dash warns about lost text only if the page itself asks. Send or save long texts before you close a tab or the window.
-- A very short click on minimize, maximize or close is sometimes lost. Click again.
+- Right after you wake a sleeping tab, the first click on the cross or the three dots may do nothing. Click again.
 - Movements can stutter while the PC is very busy.
 - If other words stand before the path of a file, or its drive is missing, dash still takes it for a search and sends it to the search engine.
 
@@ -127,7 +137,7 @@ addresses of pages and files, to warn you of dangerous ones. What we know of, bo
 
 ## Measured
 
-On one PC (Ryzen 5 5600X, 16 GB of memory, RTX 4060, Windows 11), 27 December 2026. Ad blocking off. All processes are counted, those of WebView2 too.
+On one PC (Ryzen 5 5600X, 16 GB of memory, RTX 4060, Windows 11), 27 December 2026, with beta.1. Ad blocking off. All processes are counted, those of WebView2 too.
 Your PC will give other numbers. Where two measurements differ, the worse one is here. Every number has its source in [docs/MEASURED.md](docs/MEASURED.md).
 
 | | Middle value (lowest to highest) |
@@ -143,7 +153,7 @@ Your PC will give other numbers. Where two measurements differ, the worse one is
 
 **Where others are better:** on the same PC, Chrome and Edge showed the first page sooner and needed less processor time for a video.
 
-**A test that dash did not pass:** 4 hours of opening, pausing and closing tabs, 5,994 in all. dash did not crash, but its memory grew from 103 MB in the first hour to
+**A test that beta.1 did not pass**, and that has not been repeated with beta.2: 4 hours of opening, pausing and closing tabs, 5,994 in all. dash did not crash, but its memory grew from 103 MB in the first hour to
 125 MB in the last. The last hour was 6.8 % above the hour before, and our limit is 5 %. The reason: WebView2 keeps about 10 KB for every tab that was
 opened and closed. A window with WebView2 alone, without dash, does the same. Starting dash again frees it.
 

@@ -24,6 +24,7 @@ mod site_name;
 mod speeds;
 mod text_input;
 mod theme;
+mod updates;
 
 pub use agent_window::{AgentStartup, AgentWindow, PASSED_ON};
 pub use blocker::BlockerFiles;
@@ -31,13 +32,14 @@ pub use browser_window::graphics::wanted_at_start as graphics_card_wanted;
 pub use browser_window::leftovers::folders_by_kind;
 pub use browser_window::{
     Answer, BrowserEvent, BrowserWindow, Control, DownloadControl, LoginPlace, LoginStep,
-    MovingStep, Pulse, Startup, TestTimes,
+    MovingStep, Pulse, Startup, TestTimes, UpdateStep, opens_a_page,
 };
 pub use commands::claims_key;
 pub use downloads::HELPERS;
 pub use icons::Icons;
 pub use movein::Places;
 pub use theme::{Solid, SystemColors, SystemLook, set_high_contrast, set_system_look};
+pub use updates::UpdatePlace;
 pub use vault::HTTP_FOR_TESTS;
 
 use std::{collections::HashMap, path::PathBuf, time::Duration};
@@ -94,6 +96,8 @@ pub enum Action {
     AskRestart(HostWindow),
     /// dash starts again once its last window has closed.
     StartAgain,
+    /// The same, but the setup of the new version starts it.
+    Install,
     /// The taskbar button of this window asks for attention.
     Flash(HostWindow),
 }

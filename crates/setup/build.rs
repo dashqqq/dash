@@ -11,6 +11,25 @@ fn main() {
     // Windows' own files come from its folder. Setup often runs in a folder full of
     // downloads, where a page may have placed a file with the same name.
     println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    // At the start come only the libraries that Windows never takes from there either way. See the
+    // `build.rs` of dash. The others come after `load_only_from_windows`.
+    for name in [
+        "bcrypt",
+        "bcryptprimitives",
+        "cabinet",
+        "comctl32",
+        "crypt32",
+        "dwmapi",
+        "rstrtmgr",
+        "uiautomationcore",
+        "winhttp",
+        "wintrust",
+    ] {
+        println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{name}.dll");
+    }
+    println!("cargo:rustc-link-arg-bins=delayimp.lib");
+    // Not every one of these programs needs all of them.
+    println!("cargo:rustc-link-arg-bins=/IGNORE:4199");
     println!("cargo:rerun-if-env-changed=DASH_PAYLOAD");
     println!("cargo:rerun-if-changed=src/pack.rs");
     let out = env::var_os("OUT_DIR").expect("cargo sets OUT_DIR");

@@ -2,7 +2,9 @@
 
 mod again;
 mod agent;
+mod child;
 mod control;
+mod early;
 mod for_tests;
 mod games;
 mod messages;
@@ -10,6 +12,7 @@ mod native;
 mod options;
 mod place;
 mod scenario;
+mod updates;
 mod windows;
 
 use std::{
@@ -29,11 +32,12 @@ use futures::{StreamExt, channel::mpsc};
 use gpui::{App, AppContext};
 use storage::{Saved, Storage};
 use tracing_appender::non_blocking::WorkerGuard;
-use ui::{Action, BlockerFiles, BrowserWindow, Icons, Startup};
+use ui::{Action, BlockerFiles, BrowserWindow, Icons, Startup, UpdatePlace};
 
 use crate::{
     options::Options,
     scenario::Scenario,
+    updates::Updates,
     windows::{Spots, Windows},
 };
 
@@ -50,8 +54,8 @@ fn main() -> Result<()> {
     native::load_only_from_windows();
     let result = run();
     // Nothing of this one holds the profile any more.
-    if result.is_ok() {
-        again::start_if_wanted();
+    if let Ok(updates) = &result {
+        again::start_if_wanted(updates.as_ref());
     }
     // A test would wait for the box forever.
     let is_test = std::env::args().any(|it| it == "--control");
@@ -60,7 +64,7 @@ fn main() -> Result<()> {
     {
         native::show_startup_error(&startup_words(error));
     }
-    result
+    result.map(drop)
 }
 
 /// What the user reads if no window opens.
@@ -72,7 +76,8 @@ fn startup_words(error: &anyhow::Error) -> String {
     }
 }
 
-fn run() -> Result<()> {
+/// Returns what an update needs once dash has ended.
+fn run() -> Result<Option<Updates>> {
     let default_profile = std::env::var_os("LOCALAPPDATA")
         .map(|folder| Path::new(&folder).join("dash").join("prototype"));
     let mut args = std::env::args().skip(1).peekable();
@@ -83,10 +88,13 @@ fn run() -> Result<()> {
             let folder = std::env::args_os().nth(2).unwrap_or_default();
             std::process::exit(video::apart::run(Path::new(&folder)));
         }
-        Some("--agent") => return agent::run_window(args.skip(1), agents()),
-        Some("--agent-bridge") => return agent::run_bridge(args.skip(1), agents()),
+        Some("--agent") => return agent::run_window(args.skip(1), agents()).map(|()| None),
+        Some("--agent-bridge") => {
+            return agent::run_bridge(args.skip(1), agents()).map(|()| None);
+        }
         _ => {}
     }
+    let driver = early::Driver::load();
     let is_usual = |folder: &Path| Some(folder) == default_profile.as_deref();
     let options = Options::parse(args, default_profile.clone())?;
     // Never by accident in someone's hands.
@@ -103,17 +111,43 @@ fn run() -> Result<()> {
     let other = (!is_usual(&options.profile_dir)).then(|| options.profile_dir.clone());
     let _log_guard = start_logging(&options.profile_dir)?;
     let Some(_profile_lock) = lock_or_knock(&options)? else {
-        return Ok(());
+        return Ok(None);
     };
+    let updates = Updates::new(&options, other.is_none())?;
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "dash started");
 
     let (storage, saved) = Storage::open(options.profile_dir.join("dash.db"))
         .context("dash could not open its saved data")?;
     end_private_downloads(options.profile_dir.join("downloads"));
+    let (event_sender, events) = mpsc::unbounded();
+    let engine = WebView2Engine::new(
+        EngineOptions {
+            profile_dir: options.profile_dir.join("engine"),
+            probe_requests: options.probe_requests,
+            graphics_card: ui::graphics_card_wanted(|name| saved.settings.get(name).cloned()),
+            fake_devices: options.fake_devices,
+            mute: options.mute,
+            download_dir: options.download_dir.clone(),
+            claims_key: ui::claims_key,
+            guarded: false,
+            names: Default::default(),
+            quiet: options.place.is_quiet(),
+        },
+        event_sender,
+    );
+    // It takes its time, and the window as well. Neither waits for the other.
+    if ui::opens_a_page(&saved, &options.tabs) {
+        driver.head_start();
+        engine.warm_up();
+    }
+    let place = updates.as_ref().map(Updates::for_window);
     gpui_platform::application()
         .with_assets(Icons)
-        .run(move |cx| start(options, other, storage, saved, cx));
-    Ok(())
+        .run(move |cx| {
+            driver.give_up_later(cx.background_executor());
+            start(options, other, place, storage, saved, engine, events, cx);
+        });
+    Ok(updates)
 }
 
 /// Deletes what private windows had not finished when dash ended without closing them.
@@ -241,29 +275,26 @@ fn start_logging(profile_dir: &Path) -> Result<WorkerGuard> {
 }
 
 /// `other` is the profile if it is not the usual one.
-fn start(options: Options, other: Option<PathBuf>, storage: Storage, saved: Saved, cx: &mut App) {
+#[expect(
+    clippy::too_many_arguments,
+    reason = "called once, with what `run` has made"
+)]
+fn start(
+    options: Options,
+    other: Option<PathBuf>,
+    updates: Option<UpdatePlace>,
+    storage: Storage,
+    saved: Saved,
+    engine: WebView2Engine,
+    mut events: mpsc::UnboundedReceiver<EngineEvent>,
+    cx: &mut App,
+) {
     ui::init(cx);
     let (action_sender, mut actions) = mpsc::unbounded::<Action>();
-    let (event_sender, mut events) = mpsc::unbounded();
 
     let download_dir = options.download_dir.clone();
     let browsers = options.browsers();
     let blocker = BlockerFiles::find(&options.profile_dir);
-    let engine = WebView2Engine::new(
-        EngineOptions {
-            profile_dir: options.profile_dir.join("engine"),
-            probe_requests: options.probe_requests,
-            graphics_card: ui::graphics_card_wanted(|name| saved.settings.get(name).cloned()),
-            fake_devices: options.fake_devices,
-            mute: options.mute,
-            download_dir: options.download_dir,
-            claims_key: ui::claims_key,
-            guarded: false,
-            names: Default::default(),
-            quiet: options.place.is_quiet(),
-        },
-        event_sender,
-    );
     let engine = Rc::new(RefCell::new(Some(engine)));
 
     let store = storage.store();
@@ -312,6 +343,7 @@ fn start(options: Options, other: Option<PathBuf>, storage: Storage, saved: Save
         reduced_motion: native::reduced_motion(),
         downloads_folder: downloads_folder.clone(),
         blocker,
+        updates,
         browsers,
         notes: notes.clone(),
         scratch: options.profile_dir.clone(),
@@ -345,6 +377,21 @@ fn start(options: Options, other: Option<PathBuf>, storage: Storage, saved: Save
             options.control,
             place,
         );
+        let used = profile_dir.clone();
+        cx.spawn(async move |cx| {
+            // Comes back only if the thread of the window still answers.
+            cx.background_executor().timer(updates::ANSWERS).await;
+            let background = cx.background_executor().clone();
+            let after = background.timer(STABLE_AFTER);
+            background
+                .spawn(async move {
+                    updates::say_started(&used);
+                    after.await;
+                    updates::tidy(&used);
+                })
+                .await;
+        })
+        .detach();
         cx.update(|cx| windows.watch(cx));
         windows.keep_door(&profile_dir, cx);
         spots.follow(main_window, cx);
@@ -424,7 +471,11 @@ fn run_action(engine: &impl BrowserEngine, action: Action) {
         | Action::EndAgentSession
         | Action::AskRestart(_) => Ok(()),
         Action::StartAgain => {
-            again::wanted();
+            again::wanted(false);
+            Ok(())
+        }
+        Action::Install => {
+            again::wanted(true);
             Ok(())
         }
         Action::Flash(window) => {

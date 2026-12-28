@@ -659,7 +659,7 @@ impl BrowserWindow {
     fn popup_rect(&self, anchor: Anchor, window: &Window, cx: &Context<Self>) -> ViewRect {
         let viewport = window.viewport_size();
         let height = self.popup_list.read(cx).height();
-        let (tabs_width, tabs_height) = self.layout.tabs_size();
+        let (tabs_width, tabs_height) = self.tabs_size();
         let beside = self.beside_toolbar();
         let below_toolbar = tabs_height + theme::TOOLBAR_HEIGHT - px(3.);
         let (left, top, width) = match anchor {

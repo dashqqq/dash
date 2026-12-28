@@ -103,11 +103,12 @@ impl Thing {
 }
 
 /// What tests say that a user does with the mouse.
-pub const VERBS: [&str; 14] = [
+pub const VERBS: [&str; 15] = [
     "click",
     "right-click",
     "wheel",
     "hover",
+    "jump",
     "lift",
     "let-go",
     "choose",
@@ -526,8 +527,52 @@ impl Hand {
 
     /// Where the window is, how wide it is, and all its colors.
     pub fn picture(&self) -> Result<([i32; 4], i32, Vec<u32>)> {
-        let main = self.main()?;
-        let place = windows_of(&[self.process])[0].1;
+        let place = windows_of(&[self.process]).first().context("no window")?.1;
+        let (wide, mut dots) = Self::picture_of(self.main()?, place)?;
+        for dot in &mut dots {
+            *dot &= 0xff_ffff;
+        }
+        Ok((place, wide, dots))
+    }
+
+    /// The window with everything that lies over it, such as the companion and an open menu.
+    pub fn whole_picture(&self) -> Result<(i32, Vec<u32>)> {
+        let all = windows_of(&[self.process]);
+        let (place, wide, mut dots) = self.picture()?;
+        for (window, over) in all.iter().skip(1) {
+            let Ok((row, more)) = Self::picture_of(*window, *over) else {
+                continue;
+            };
+            for (at, dot) in more.iter().enumerate() {
+                let (x, y) = (at as i32 % row, at as i32 / row);
+                let (x, y) = (x + over[0] - place[0], y + over[1] - place[1]);
+                let clear = 255 - (dot >> 24);
+                if x < 0 || x >= wide || y < 0 || clear == 255 {
+                    continue;
+                }
+                let Some(under) = dots.get_mut((y * wide + x) as usize) else {
+                    continue;
+                };
+                let part = |shift: u32| {
+                    let mixed = (*dot >> shift & 255) + (*under >> shift & 255) * clear / 255;
+                    mixed.min(255) << shift
+                };
+                *under = part(0) | part(8) | part(16);
+            }
+        }
+        // Without the frame for the mouse, which nobody sees.
+        const FRAME: i32 = 8;
+        let high = dots.len() as i32 / wide;
+        let seen = |at: i32| {
+            let (x, y) = (at % wide, at / wide);
+            x >= FRAME && x < wide - FRAME && y < high - FRAME
+        };
+        let inner = dots.iter().zip(0..).filter(|(_, at)| seen(*at));
+        Ok((wide - 2 * FRAME, inner.map(|(dot, _)| *dot).collect()))
+    }
+
+    /// With how much of each point can be seen through, in the highest byte.
+    fn picture_of(main: HWND, place: [i32; 4]) -> Result<(i32, Vec<u32>)> {
         let [left, top, right, bottom] = place;
         let (wide, high) = (right - left, bottom - top);
         let mut info = BITMAPINFO {
@@ -566,10 +611,7 @@ impl Hand {
             ReleaseDC(None, screen);
             ensure!(drawn, "Windows gives no picture of dash");
         }
-        for dot in &mut dots {
-            *dot &= 0xff_ffff;
-        }
-        Ok((place, wide, dots))
+        Ok((wide, dots))
     }
 
     pub fn press_at(&mut self, x: i32, y: i32, button: Button) -> Result<Landed> {
@@ -654,6 +696,19 @@ impl Hand {
         while std::time::Instant::now() < end {
             std::hint::spin_loop();
         }
+        match send(window, WM_NCHITTEST, 0, both(x, y)) as u32 {
+            HTCLIENT => post(window, WM_LBUTTONUP, 0, inside(window, x, y)),
+            hit => post(window, WM_NCLBUTTONUP, hit as usize, both(x, y)),
+        }
+    }
+
+    /// As `arrive`, for a button of the window.
+    pub fn arrive_button(&mut self, x: i32, y: i32) -> Result<()> {
+        let _turn = turn();
+        self.go_to(x, y)?;
+        let (window, hit) = self.under(x, y)?;
+        self.activate(window, hit, WM_NCLBUTTONDOWN);
+        post(window, WM_NCLBUTTONDOWN, hit as usize, both(x, y))?;
         match send(window, WM_NCHITTEST, 0, both(x, y)) as u32 {
             HTCLIENT => post(window, WM_LBUTTONUP, 0, inside(window, x, y)),
             hit => post(window, WM_NCLBUTTONUP, hit as usize, both(x, y)),
@@ -761,6 +816,7 @@ impl Hand {
         let (x, y) = self.on_screen(*x, *y)?;
         match (verb, more) {
             ("hover", []) => self.point(x, y),
+            ("jump", []) => self.jump_to(x, y),
             ("click", []) => self.press_at(x, y, Button::Left).map(drop),
             ("right-click", []) => self.press_at(x, y, Button::Right).map(drop),
             // A notch of a wheel is 120, and moves by 100 pixels.
@@ -923,6 +979,10 @@ impl Hand {
     }
 
     /// The window that has the keyboard now, in dash or in the engine.
+    pub fn keyboard_is_in_page(&self) -> Result<bool> {
+        Ok(class_of(self.keyboard()?).starts_with("Chrome_"))
+    }
+
     pub fn keyboard(&self) -> Result<HWND> {
         let mut info = GUITHREADINFO {
             cbSize: size_of::<GUITHREADINFO>() as u32,

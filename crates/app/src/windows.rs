@@ -450,6 +450,7 @@ impl Windows {
             downloads_folder: self.downloads_folder.clone(),
             notes: self.notes.clone(),
             blocker: Default::default(),
+            updates: None,
             browsers: None,
             scratch: Default::default(),
             logins: self.logins.clone(),

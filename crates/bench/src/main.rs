@@ -39,6 +39,7 @@ mod place;
 mod presses;
 mod private;
 mod processes;
+mod shots;
 mod site;
 mod sites;
 mod soak;
@@ -48,6 +49,8 @@ mod tabs;
 mod tools;
 mod trust;
 mod typing;
+mod updates;
+mod upgrade;
 mod vault;
 mod window;
 
@@ -103,6 +106,9 @@ usage: bench <what> [--runs N] [--settle SECONDS] [--minutes N]
   door       a second start brings the window forward, and what must not get in that way
   install    the installer: install, update, remove (needs DASH_TEST_SETUP, DASH_TEST_OLD_SETUP and DASH_TEST_VERSION)
   parts      what happens to the file of a download that a power cut stopped
+  updates    new versions from a pretended GitHub: good, broken, forged and old ones
+  shots      pictures of the welcome, both sidebars and an update; needs DASH_TEST_PICTURES
+  upgrade    the new setup over the public beta.1 with real data; needs four variables, see upgrade.rs
   passing    which pages on the way to another one stay in the history
   motion     how even animations are, and letters typed during them
   feel       how long sections and the wheel move, and a mouse of 1,000 Hz
@@ -139,6 +145,12 @@ struct Settings {
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let what = args.next().unwrap_or_default();
+    if what.is_empty() && std::env::current_exe()?.ends_with("dash.exe") {
+        return upgrade::pretend_broken();
+    }
+    if what == "--after-dash" {
+        return updates::pretend_setup(&std::env::args().skip(1).collect::<Vec<_>>());
+    }
     let mut settings = Settings {
         runs: 5,
         settle: Duration::from_secs(8),
@@ -193,6 +205,9 @@ fn main() -> Result<()> {
         "downloads" => downloads::run(port),
         "parts" => parts::run(port),
         "passing" => passing::run(port),
+        "updates" => updates::run(port),
+        "upgrade" => upgrade::run(),
+        "shots" => shots::run(port),
         "suggest" => suggest::run(settings.runs, port),
         "motion" => motion::run(settings.runs, port),
         "feel" => feel::run(settings.runs, port),

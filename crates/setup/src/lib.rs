@@ -2,11 +2,15 @@
 //! Windows account, so no administrator rights are needed.
 
 pub mod bo;
+pub mod careful;
 pub mod engine;
+pub mod guard;
 pub mod installer;
 pub mod look;
 pub mod pack;
 pub mod remover;
+pub mod running;
+pub mod safe;
 pub mod trouble;
 pub mod window;
 
@@ -30,6 +34,7 @@ use windows::{
                 IPersistFile, STGM_READ,
             },
             Environment::ExpandEnvironmentStringsW,
+            LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories},
             Threading::CreateMutexW,
         },
         UI::{
@@ -41,14 +46,13 @@ use windows::{
 };
 use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
+use guard::{ENTRY, stay_out};
 use pack::Packed;
 pub use trouble::Trouble;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const PROGRAM: &str = "dash.exe";
 pub const UNINSTALLER: &str = "dash-uninstall.exe";
-/// Where Windows lists the installed programs of this account.
-const ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\dash";
 /// Every file that a version of dash has installed. Nothing else is ever deleted.
 const FILES: [&str; 11] = [
     PROGRAM,
@@ -67,14 +71,37 @@ const FILES: [&str; 11] = [
 type Result<T> = std::result::Result<T, Trouble>;
 
 fn known(name: &str) -> Result<PathBuf> {
+    if cfg!(test) {
+        return Ok(std::env::temp_dir().join("dash-setup-nobody").join(name));
+    }
     std::env::var_os(name)
         .map(PathBuf::from)
         .ok_or_else(|| Trouble::Other(format!("{name} is not set")))
 }
 
+/// Runs first. Program parts that are loaded later come from Windows' folder. The linker flag in
+/// `build.rs` covers the ones loaded at the start.
+pub fn load_only_from_windows() {
+    // SAFETY: It only changes where Windows looks.
+    if let Err(error) = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) } {
+        eprintln!("{error}");
+    }
+}
+
 /// Where dash goes, unless the user wants another place.
 pub fn usual_folder() -> Result<PathBuf> {
     Ok(known("LOCALAPPDATA")?.join("Programs").join("dash"))
+}
+
+/// The data of this account, if dash was ever used: also what a portable dash has left. Only
+/// `Wishes::new` asks for it, so that a test decides whose data it works with.
+fn profile() -> Option<PathBuf> {
+    // The tests of this part never get to see the data of whoever runs them.
+    if cfg!(test) {
+        return None;
+    }
+    let profile = known("LOCALAPPDATA").ok()?.join("dash").join("prototype");
+    profile.is_dir().then_some(profile)
 }
 
 /// An installed dash.
@@ -85,12 +112,16 @@ pub struct Found {
     pub version: Option<String>,
 }
 
+/// Where Windows' list of apps says, where the icons lead, or in the usual place.
 pub fn found() -> Option<Found> {
     let entry = RegKey::predef(HKEY_CURRENT_USER).open_subkey(ENTRY).ok();
     let read = |name: &str| entry.as_ref()?.get_value::<String, _>(name).ok();
     let recorded = read("InstallLocation").and_then(|it| folder_from(&it).ok());
+    let links = [start_link(), desktop_link()].into_iter().flatten();
+    let linked = links.filter_map(|link| Some(target_of(&link)?.parent()?.to_path_buf()));
     recorded
         .into_iter()
+        .chain(linked)
         .chain(usual_folder().ok())
         .find(|it| it.join(PROGRAM).is_file() && it.join(UNINSTALLER).is_file())
         .map(|folder| Found {
@@ -166,13 +197,13 @@ fn expand(text: &str) -> String {
     String::from_utf16_lossy(&long[..count])
 }
 
-/// Where dash keeps the tabs, history, settings and passwords of this account, and where the
-/// window for an agent keeps its own. Only those that are there.
+/// Where dash keeps the tabs, history, settings and passwords of this account, what an update has
+/// left, and where the window for an agent keeps its own. Only those that are there.
 pub fn data() -> Vec<PathBuf> {
     let Ok(base) = known("LOCALAPPDATA") else {
         return Vec::new();
     };
-    let all = ["prototype", "agent"].map(|name| base.join("dash").join(name));
+    let all = ["prototype", "prototype.update", "agent"].map(|name| base.join("dash").join(name));
     all.into_iter().filter(|it| it.is_dir()).collect()
 }
 
@@ -216,6 +247,7 @@ fn free_space(folder: &Path) -> Option<u64> {
 
 /// Puts the files in place, or changes nothing.
 pub fn put_files(folder: &Path, job: &Job) -> Result<()> {
+    stay_out(folder);
     let files = job.files;
     if files.is_empty() || files.iter().any(|it| !FILES.contains(&it.name)) {
         return Err(Trouble::Damaged);
@@ -262,20 +294,20 @@ pub fn put_files(folder: &Path, job: &Job) -> Result<()> {
     }
     clean(&old);
     let mut moved = Vec::new();
-    for file in files {
+    // Each place always has a whole file, also if the power goes now. The program comes last: as
+    // long as it is the old one, so is dash.
+    let (programs, others): (Vec<_>, Vec<_>) = files.iter().partition(|it| it.name == PROGRAM);
+    for file in others.into_iter().chain(programs) {
         let place = folder.join(file.name);
-        let kept = match fs::rename(&place, old(file.name)) {
-            Ok(()) => true,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        let changed = keep(&place, &old(file.name))
+            .and_then(|kept| fs::rename(new(file.name), &place).map(|()| kept));
+        match changed {
+            Ok(kept) => moved.push((place, file.name, kept)),
             Err(error) => {
                 put_back(&moved, &old);
+                clean(&old);
                 return give_up(Trouble::of(&error, &place));
             }
-        };
-        moved.push((place.clone(), file.name, kept));
-        if let Err(error) = fs::rename(new(file.name), &place) {
-            put_back(&moved, &old);
-            return give_up(Trouble::of(&error, &place));
         }
     }
     clean(&old);
@@ -286,6 +318,15 @@ pub fn put_files(folder: &Path, job: &Job) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A second name for the file, or a copy where a drive knows no such thing. Whether there was one.
+fn keep(place: &Path, old: &Path) -> io::Result<bool> {
+    if !place.exists() {
+        return Ok(false);
+    }
+    fs::hard_link(place, old).or_else(|_| fs::copy(place, old).map(drop))?;
+    Ok(true)
 }
 
 fn write_new(
@@ -320,10 +361,11 @@ fn write_new(
 fn put_back(moved: &[(PathBuf, &str, bool)], old: &dyn Fn(&str) -> PathBuf) {
     for (place, name, kept) in moved {
         // Best effort: the error that led here is the one worth reporting.
-        let _ = fs::remove_file(place);
-        if *kept {
-            let _ = fs::rename(old(name), place);
-        }
+        let _ = if *kept {
+            fs::rename(old(name), place)
+        } else {
+            fs::remove_file(place)
+        };
     }
 }
 
@@ -342,6 +384,8 @@ fn in_use(program: &Path) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wishes {
     pub folder: PathBuf,
+    /// The user's data, if there is any. It is copied before a new version may change it.
+    pub data: Option<PathBuf>,
     pub start_menu: bool,
     pub desktop: bool,
 }
@@ -352,6 +396,7 @@ impl Wishes {
         let Some(found) = found else {
             return Ok(Self {
                 folder: usual_folder()?,
+                data: profile(),
                 start_menu: true,
                 desktop: false,
             });
@@ -359,6 +404,7 @@ impl Wishes {
         let program = found.folder.join(PROGRAM);
         Ok(Self {
             folder: found.folder.clone(),
+            data: profile(),
             start_menu: leads_to(&start_link()?, &program),
             desktop: leads_to(&desktop_link()?, &program),
         })
@@ -375,16 +421,18 @@ pub fn install(wishes: &Wishes, job: &Job) -> Result<Option<String>> {
         (wishes.desktop, desktop_link()?, "the desktop"),
     ] {
         if wanted {
-            if make_shortcut(&link, &program).is_err() {
+            // One that is there already stays as the user has it, with its keys and its picture.
+            if !leads_to(&link, &program) && make_shortcut(&link, &program).is_err() {
                 missing.push(name);
             }
         } else if leads_to(&link, &program) {
             // An icon that the user does not want any more. It does no harm if it stays.
+            stay_out(&link);
             let _ = fs::remove_file(&link);
         }
     }
     let bytes = job.files.iter().map(|it| it.size).sum();
-    if add_entry(&wishes.folder, bytes).is_err() {
+    if add_entry(&wishes.folder, Some(bytes), VERSION).is_err() {
         missing.push("Windows' list of apps");
     }
     Ok((!missing.is_empty()).then(|| {
@@ -415,6 +463,7 @@ pub fn remove(folder: &Path, data: &[PathBuf], progress: &dyn Fn(usize, usize)) 
         return Err(trouble);
     }
     for link in ours {
+        stay_out(&link);
         let _ = fs::remove_file(link);
     }
     remove_entry().map_err(|error| Trouble::Other(error.to_string()))?;
@@ -429,14 +478,58 @@ pub fn remove(folder: &Path, data: &[PathBuf], progress: &dyn Fn(usize, usize)) 
 /// Where data was, and where it is now.
 type Aside = Vec<(PathBuf, PathBuf)>;
 
+/// Out of the way, and still whole.
+const ASIDE: &str = "removing";
+/// From here on it is being deleted, and nothing brings it back.
+const GOING: &str = "deleting";
+
+/// The whole name stays, because "prototype" and "prototype.update" are two folders.
+fn beside(place: &Path, what: &str) -> PathBuf {
+    let mut name = place.as_os_str().to_owned();
+    name.push(format!(".{what}-{}", std::process::id()));
+    name.into()
+}
+
+/// If the PC went off while dash was being removed: data that was only set aside comes back, and
+/// what was being deleted already goes for good.
+pub fn tidy() {
+    if let Ok(base) = known("LOCALAPPDATA") {
+        tidy_in(&base.join("dash"));
+    }
+}
+
+fn tidy_in(base: &Path) {
+    for entry in fs::read_dir(base).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let part = |what: &str| Some(name.rsplit_once(&format!(".{what}-"))?.0.to_owned());
+        if let Some(before) = part(ASIDE) {
+            // If dash has begun anew since then, both stay.
+            let place = base.join(before);
+            stay_out(&place);
+            if !place.exists() {
+                let _ = fs::rename(entry.path(), place);
+            }
+        } else if part(GOING).is_some() {
+            stay_out(&entry.path());
+            delete(&entry.path(), &mut || {});
+        }
+    }
+}
+
 /// Windows moves no folder in which a program has a file open. So all of it goes, or nothing.
 fn move_aside(data: &[PathBuf]) -> Result<Aside> {
     let mut aside = Aside::new();
     for place in data {
-        let to = place.with_extension(format!("removing-{}", std::process::id()));
-        if fs::rename(place, &to).is_err() {
+        stay_out(place);
+        let to = beside(place, ASIDE);
+        if let Err(error) = fs::rename(place, &to) {
             move_back(&aside);
-            return Err(Trouble::DataOpen);
+            // Windows has three words for a file that a program has open.
+            let is_open = matches!(error.raw_os_error(), Some(5 | 32 | 33));
+            return Err(match is_open {
+                true => Trouble::DataOpen,
+                false => Trouble::of(&error, place),
+            });
         }
         aside.push((place.clone(), to));
     }
@@ -450,6 +543,13 @@ fn move_back(aside: &Aside) {
 }
 
 fn delete_all(aside: &Aside, progress: &dyn Fn(usize, usize)) -> Result<()> {
+    let going = aside.iter().map(|(from, to)| {
+        let going = beside(from, GOING);
+        // If that does not work, it is deleted where it is.
+        let to = fs::rename(to, &going).map_or_else(|_| to.clone(), |()| going);
+        (from.clone(), to)
+    });
+    let aside: &Aside = &going.collect();
     let total: usize = aside.iter().map(|(_, to)| count(to)).sum();
     let mut done = 0;
     for (_, to) in aside {
@@ -492,6 +592,13 @@ fn delete(folder: &Path, each: &mut dyn FnMut()) {
 }
 
 fn remove_files(folder: &Path) -> Result<()> {
+    stay_out(folder);
+    // What a power cut may have left.
+    for name in FILES {
+        for end in ["new", "old"] {
+            let _ = fs::remove_file(folder.join(format!("{name}.{end}")));
+        }
+    }
     for name in FILES {
         let place = folder.join(name);
         // An uninstaller that has started another one is still there for a moment.
@@ -514,6 +621,7 @@ fn remove_files(folder: &Path) -> Result<()> {
 }
 
 fn make_shortcut(link: &Path, program: &Path) -> windows::core::Result<()> {
+    stay_out(link);
     // SAFETY: Ordinary use of the shell's own object on this thread, which is prepared
     // for it first. The strings outlive the calls.
     unsafe {
@@ -532,8 +640,8 @@ fn make_shortcut(link: &Path, program: &Path) -> windows::core::Result<()> {
     Ok(())
 }
 
-/// Whether this is a link to that program.
-fn leads_to(link: &Path, program: &Path) -> bool {
+/// Where an icon leads.
+fn target_of(link: &Path) -> Option<PathBuf> {
     let mut target = [0; MAX_PATH as usize];
     let mut about = WIN32_FIND_DATAW::default();
     // SAFETY: As in `make_shortcut`. The buffers outlive the calls.
@@ -546,33 +654,41 @@ fn leads_to(link: &Path, program: &Path) -> bool {
         shell.GetPath(&mut target, &raw mut about, 0)
     };
     if !link.is_file() || read().is_err() {
-        return false;
+        return None;
     }
     let end = target
         .iter()
         .position(|&it| it == 0)
         .unwrap_or(target.len());
-    let target = OsString::from_wide(&target[..end]);
+    Some(OsString::from_wide(&target[..end]).into())
+}
+
+/// Whether this is a link to that program.
+fn leads_to(link: &Path, program: &Path) -> bool {
     // The same folder can have a long and a short name.
     let whole = |it: &Path| fs::canonicalize(it).unwrap_or_else(|_| it.into());
-    whole(Path::new(&target))
-        .as_os_str()
-        .eq_ignore_ascii_case(whole(program).as_os_str())
+    target_of(link).is_some_and(|target| {
+        whole(&target)
+            .as_os_str()
+            .eq_ignore_ascii_case(whole(program).as_os_str())
+    })
 }
 
 /// Adds dash to the list of apps in Windows Settings.
-fn add_entry(folder: &Path, bytes: usize) -> io::Result<()> {
+fn add_entry(folder: &Path, bytes: Option<usize>, version: &str) -> io::Result<()> {
     let (entry, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(ENTRY)?;
     let path = |name: &str| folder.join(name).display().to_string();
     let uninstall = format!("\"{}\"", path(UNINSTALLER));
     entry.set_value("DisplayName", &"dash")?;
-    entry.set_value("DisplayVersion", &VERSION)?;
+    entry.set_value("DisplayVersion", &version)?;
     entry.set_value("Publisher", &"dash")?;
     entry.set_value("DisplayIcon", &path(PROGRAM))?;
     entry.set_value("InstallLocation", &folder.display().to_string())?;
     entry.set_value("UninstallString", &uninstall)?;
     entry.set_value("QuietUninstallString", &format!("{uninstall} --silent"))?;
-    entry.set_value("EstimatedSize", &((bytes / 1024) as u32))?;
+    if let Some(bytes) = bytes {
+        entry.set_value("EstimatedSize", &((bytes / 1024) as u32))?;
+    }
     entry.set_value("NoModify", &1u32)?;
     entry.set_value("NoRepair", &1u32)?;
     Ok(())
@@ -872,6 +988,31 @@ mod tests {
         assert_eq!(seen.into_inner(), [(1, 4), (2, 4), (3, 4), (4, 4)]);
         assert_eq!(place.names(), ["other", "program"]);
         assert_eq!(fs::read(other.join("mine.txt")).unwrap(), b"mine");
+    }
+
+    /// Both are there after every update. Their names were mixed up once, and then nobody could
+    /// delete their data.
+    #[test]
+    fn the_folder_of_an_update_goes_as_well() {
+        let place = Folder::new("both");
+        let both = ["prototype", "prototype.update"].map(|name| place.0.join(name));
+        for folder in &both {
+            fs::create_dir_all(folder).unwrap();
+            fs::write(folder.join("file"), "x").unwrap();
+        }
+        let aside = move_aside(&both).unwrap();
+        assert_eq!(place.names().len(), 2);
+        // The power goes here: everything comes back.
+        tidy_in(&place.0);
+        assert_eq!(place.names(), ["prototype", "prototype.update"]);
+        // And here it goes in the middle of deleting: nothing half comes back.
+        let aside_again = move_aside(&both).unwrap();
+        assert_eq!(aside, aside_again);
+        for (from, to) in &aside_again {
+            fs::rename(to, beside(from, GOING)).unwrap();
+        }
+        tidy_in(&place.0);
+        assert!(place.names().is_empty());
     }
 
     #[test]

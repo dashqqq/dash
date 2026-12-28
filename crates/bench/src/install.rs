@@ -1,6 +1,6 @@
 //! `bench install`: the real installer and uninstaller, pressed like a user would. Their folders are
-//! throwaway ones. The one thing outside of them is the entry in Windows' list of apps, so this
-//! refuses to run if dash is installed already.
+//! throwaway ones, and the setup for tests is built with `DASH_TEST_ENTRY`, so that it writes beside
+//! Windows' list of apps and not into it. An update with real data is in `upgrade.rs`.
 
 use std::{
     os::windows::process::CommandExt,
@@ -13,7 +13,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use windows::{
     Win32::{
-        Foundation::{HANDLE, HWND, LPARAM, RECT, WAIT_OBJECT_0, WPARAM},
+        Foundation::{HANDLE, LPARAM, RECT, WAIT_OBJECT_0, WPARAM},
         System::Threading::{
             OpenProcess, PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32,
             PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW,
@@ -22,36 +22,77 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_SPACE, VK_TAB},
             WindowsAndMessaging::{
-                BM_CLICK, EnumChildWindows, GetDlgCtrlID, GetDlgItem, PostMessageW, SendMessageW,
-                WM_CLOSE, WM_COMMAND, WM_DPICHANGED, WM_GETTEXT, WM_USER,
+                BM_CLICK, GetDlgItem, PostMessageW, SendMessageW, WM_CLOSE, WM_DPICHANGED,
             },
         },
     },
-    core::{BOOL, Owned, PWSTR},
+    core::{Owned, PWSTR},
 };
 
 use crate::{
     Profile,
-    hand::{Hand, class_of},
+    hand::Hand,
     leave::{Checks, print},
     place::windows_of,
 };
 
-const ENTRY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\dash";
-const NO_WINDOW: u32 = 0x0800_0000;
+pub const NO_WINDOW: u32 = 0x0800_0000;
 const SYNCHRONIZE_IT: PROCESS_ACCESS_RIGHTS = PROCESS_ACCESS_RIGHTS(0x0010_0000);
-const OK: usize = 2;
-const YES: usize = 6;
+
+/// The setup for tests is built with another entry in the list of programs than the real one.
+pub fn entry() -> Result<String> {
+    let name = std::env::var("DASH_TEST_ENTRY").context("DASH_TEST_ENTRY is not set")?;
+    ensure!(
+        name.starts_with(r"Software\dash-tests\"),
+        "not an entry for tests"
+    );
+    Ok(format!(r"HKCU\{name}"))
+}
+
+pub fn make_icon(at: &Path, program: &Path) -> Result<()> {
+    let script = format!(
+        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');$s.TargetPath='{}';$s.Hotkey='CTRL+ALT+D';$s.Description='Mine';$s.Save()",
+        at.display(),
+        program.display()
+    );
+    let done = Command::new("powershell")
+        .args(["-NoProfile", "-Command", &script])
+        .creation_flags(NO_WINDOW)
+        .status()?;
+    ensure!(done.success() && at.is_file(), "no icon");
+    Ok(())
+}
+
+/// Whether a setup writes to the place in the registry that tests have, and to no other.
+fn is_for_tests(setup: &[u8]) -> bool {
+    let has = |what: &[u8]| setup.windows(what.len()).any(|it| it == what);
+    has(br"Software\dash-tests\") && !has(br"CurrentVersion\Uninstall\dash")
+}
 
 /// The folders of a made-up user.
-struct Place {
-    home: PathBuf,
-    local: PathBuf,
-    roaming: PathBuf,
+pub struct Place {
+    pub home: PathBuf,
+    pub local: PathBuf,
+    pub roaming: PathBuf,
 }
 
 impl Place {
-    fn command(&self, program: &Path) -> Command {
+    /// Stops the test before it could reach the dash that is really installed here.
+    fn check(&self, program: &Path) {
+        for folder in [&self.home, &self.local, &self.roaming] {
+            let is_ours = folder.starts_with(std::env::temp_dir());
+            assert!(is_ours, "{} is not a folder of a test", folder.display());
+        }
+        // dash itself is told by its folders. A setup also writes into the registry.
+        if program.file_name().is_none_or(|it| it != "dash.exe") {
+            let bytes = std::fs::read(program).expect("a setup");
+            let what = program.display();
+            assert!(is_for_tests(&bytes), "{what} is not built for tests");
+        }
+    }
+
+    pub fn command(&self, program: &Path) -> Command {
+        self.check(program);
         let mut command = Command::new(program);
         command
             // The desktop is in here.
@@ -66,20 +107,37 @@ impl Place {
         command
     }
 
-    fn programs(&self) -> PathBuf {
+    /// As beta.1 leaves it, under the name that the setup for tests uses.
+    pub fn write_entry(&self, version: &str) -> Result<()> {
+        let folder = self.programs().display().to_string();
+        for (name, value) in [
+            ("DisplayName", "dash"),
+            ("DisplayVersion", version),
+            ("InstallLocation", &folder),
+        ] {
+            let done = Command::new("reg")
+                .args(["add", &entry()?, "/v", name, "/d", value, "/f"])
+                .creation_flags(NO_WINDOW)
+                .output()?;
+            ensure!(done.status.success(), "the entry could not be written");
+        }
+        Ok(())
+    }
+
+    pub fn programs(&self) -> PathBuf {
         self.local.join("Programs").join("dash")
     }
 
-    fn data(&self) -> PathBuf {
+    pub fn data(&self) -> PathBuf {
         self.local.join("dash").join("prototype")
     }
 
-    fn shortcut(&self) -> PathBuf {
+    pub fn shortcut(&self) -> PathBuf {
         self.roaming
             .join(r"Microsoft\Windows\Start Menu\Programs\dash.lnk")
     }
 
-    fn desktop_icon(&self) -> PathBuf {
+    pub fn desktop_icon(&self) -> PathBuf {
         self.home.join("Desktop").join("dash.lnk")
     }
 
@@ -99,7 +157,7 @@ impl Place {
 /// What Windows' list of apps says, if dash is in it.
 fn listed() -> Option<String> {
     let asked = Command::new("reg")
-        .args(["query", ENTRY])
+        .args(["query", &entry().ok()?])
         .creation_flags(NO_WINDOW)
         .output()
         .ok()?;
@@ -110,7 +168,7 @@ fn listed() -> Option<String> {
 }
 
 /// Ends only the process that was started here, if a check fails halfway.
-struct Running(Child);
+pub struct Running(pub Child);
 
 impl Drop for Running {
     fn drop(&mut self) {
@@ -122,59 +180,7 @@ impl Drop for Running {
 }
 
 impl Running {
-    /// The text of the message that it shows now, and which button Enter presses.
-    fn message(&self) -> Result<(HWND, String, usize)> {
-        unsafe extern "system" fn each(window: HWND, list: LPARAM) -> BOOL {
-            // SAFETY: `list` is the vector below, which outlives the call.
-            unsafe { &mut *(list.0 as *mut Vec<HWND>) }.push(window);
-            true.into()
-        }
-        let end = Instant::now() + Duration::from_secs(20);
-        let window = loop {
-            // Not a helper window that Windows makes for a moment.
-            let all = windows_of(&[self.0.id()]);
-            if let Some((window, _)) = all.iter().find(|it| class_of(it.0) == "#32770") {
-                break *window;
-            }
-            ensure!(Instant::now() < end, "there is no message");
-            thread::sleep(Duration::from_millis(50));
-        };
-        thread::sleep(Duration::from_millis(200));
-        let mut parts: Vec<HWND> = Vec::new();
-        // SAFETY: `each` is called only before this returns.
-        let _ =
-            unsafe { EnumChildWindows(Some(window), Some(each), LPARAM(&raw mut parts as isize)) };
-        let text = parts.into_iter().map(|part| {
-            let mut text = [0_u16; 1024];
-            // SAFETY: The buffer outlives the calls, which know its length.
-            let (count, id) = unsafe {
-                let place = LPARAM(text.as_mut_ptr() as isize);
-                let count = SendMessageW(part, WM_GETTEXT, Some(WPARAM(1024)), Some(place));
-                (count.0 as usize, GetDlgCtrlID(part))
-            };
-            let text = String::from_utf16_lossy(&text[..count.min(1023)]);
-            if id == 0xFFFF { text } else { String::new() }
-        });
-        let text = text.collect::<Vec<_>>().concat();
-        // SAFETY: DM_GETDEFID only asks.
-        let first = unsafe { SendMessageW(window, WM_USER, None, None) }.0 as usize & 0xFFFF;
-        Ok((window, text, first))
-    }
-
-    /// Reads the message and presses this button of it.
-    fn answer(&self, button: usize) -> Result<(String, usize)> {
-        let (window, text, first) = self.message()?;
-        println!("     \"{}\" -> {button}", text.replace('\n', " / "));
-        // SAFETY: A window of a program that this test has started.
-        unsafe { PostMessageW(Some(window), WM_COMMAND, WPARAM(button), LPARAM(0)) }?;
-        let end = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < end && windows_of(&[self.0.id()]).iter().any(|it| it.0 == window) {
-            thread::sleep(Duration::from_millis(20));
-        }
-        Ok((text, first))
-    }
-
-    fn end(mut self) -> Result<()> {
+    pub fn end(mut self) -> Result<()> {
         let end = Instant::now() + Duration::from_secs(30);
         while Instant::now() < end {
             if self.0.try_wait()?.is_some() {
@@ -187,13 +193,13 @@ impl Running {
 }
 
 /// The window of an installer or uninstaller that this test has started.
-struct Setup {
-    program: Running,
-    hand: Hand,
+pub struct Setup {
+    pub program: Running,
+    pub hand: Hand,
 }
 
 impl Setup {
-    fn open(place: &Place, program: &Path) -> Result<Self> {
+    pub fn open(place: &Place, program: &Path) -> Result<Self> {
         let program = Running(place.command(program).spawn()?);
         let end = Instant::now() + Duration::from_secs(20);
         while windows_of(&[program.0.id()]).is_empty() {
@@ -212,7 +218,7 @@ impl Setup {
     }
 
     /// Waits until the window says this.
-    fn says(&mut self, text: &str) -> Result<String> {
+    pub fn says(&mut self, text: &str) -> Result<String> {
         let end = Instant::now() + Duration::from_secs(30);
         let mut last = String::new();
         loop {
@@ -237,14 +243,14 @@ impl Setup {
         }
     }
 
-    fn press(&mut self, button: &str) -> Result<()> {
+    pub fn press(&mut self, button: &str) -> Result<()> {
         println!("     [{button}]");
         self.hand.press(&format!("button:{button}")).map(drop)
     }
 
     /// Presses the main button and then the other one at once, before the work is done. Faster than
     /// any hand, so these two are not presses of a mouse.
-    fn stop_at_once(&self) -> Result<()> {
+    pub fn stop_at_once(&self) -> Result<()> {
         for id in [20, 2] {
             // SAFETY: Buttons of a window that this test has started.
             unsafe {
@@ -255,7 +261,7 @@ impl Setup {
         Ok(())
     }
 
-    fn close(self) -> Result<()> {
+    pub fn close(self) -> Result<()> {
         // SAFETY: As above.
         unsafe { PostMessageW(Some(self.hand.main()?), WM_CLOSE, WPARAM(0), LPARAM(0)) }?;
         self.program.end()
@@ -263,13 +269,20 @@ impl Setup {
 }
 
 /// A dash that the installer has started. It is ended through its handle if a check fails.
-struct Started(Owned<HANDLE>, u32);
+pub struct Started(Owned<HANDLE>, u32);
 
 impl Started {
+    pub fn id(&self) -> u32 {
+        self.1
+    }
+
     /// Nothing else can have started this one: it lies in a folder of this test.
-    fn from(program: &Path) -> Result<Self> {
-        let wanted = std::fs::canonicalize(program)?;
+    pub fn from(program: &Path) -> Result<Self> {
         let end = Instant::now() + Duration::from_secs(20);
+        while !program.exists() && Instant::now() < end {
+            thread::sleep(Duration::from_millis(50));
+        }
+        let wanted = std::fs::canonicalize(program)?;
         loop {
             for process in crate::processes::all()? {
                 let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE_IT;
@@ -296,7 +309,7 @@ impl Started {
         }
     }
 
-    fn close(self) -> Result<()> {
+    pub fn close(self) -> Result<()> {
         let hand = Hand::new(self.1)?;
         // SAFETY: A window of the dash that this test's installer has started.
         let done = unsafe {
@@ -319,13 +332,16 @@ impl Drop for Started {
 /// The installed dash as from the Start menu, without any option.
 fn open(place: &Place, words: &[&str]) -> Result<(Running, Hand)> {
     let mut command = place.command(&place.programs().join("dash.exe"));
-    let dash = Running(command.args(words).spawn()?);
+    let mut dash = Running(command.args(words).spawn()?);
     let end = Instant::now() + Duration::from_secs(20);
     while windows_of(&[dash.0.id()]).is_empty() {
         ensure!(Instant::now() < end, "dash has no window");
         thread::sleep(Duration::from_millis(100));
     }
     thread::sleep(Duration::from_secs(4));
+    if let Some(end) = dash.0.try_wait()? {
+        anyhow::bail!("dash ended by itself: {end}");
+    }
     let hand = Hand::new(dash.0.id())?;
     Ok((dash, hand))
 }
@@ -355,12 +371,10 @@ fn has(hand: &Hand, words: &str) -> Result<String> {
 pub fn run(port: u16) -> Result<()> {
     let from = |name: &str| std::env::var_os(name).with_context(|| format!("{name} is not set"));
     let new = PathBuf::from(from("DASH_TEST_SETUP")?);
-    let old = PathBuf::from(from("DASH_TEST_OLD_SETUP")?);
+    let old = PathBuf::from(from("DASH_TEST_OLD")?);
     let version = std::env::var("DASH_TEST_VERSION").context("DASH_TEST_VERSION is not set")?;
-    ensure!(
-        listed().is_none(),
-        "dash is installed here. Nothing was done"
-    );
+    entry()?;
+    ensure!(listed().is_none(), "an entry of another test is there");
     let home = Profile::new()?;
     let place = Place {
         home: home.0.clone(),
@@ -371,11 +385,20 @@ pub fn run(port: u16) -> Result<()> {
     std::fs::create_dir_all(place.shortcut().parent().context("a folder")?)?;
     std::fs::create_dir_all(&place.local)?;
     std::fs::create_dir_all(place.home.join("Desktop"))?;
+    // See `upgrade.rs`.
+    std::fs::create_dir_all(place.home.join("AppData/Local"))?;
+    std::fs::create_dir_all(place.home.join("AppData/LocalLow"))?;
     let result = steps(&place, &old, &new, &version, port);
+    let bad = |all: &Checks| all.iter().any(|(_, found, wanted)| found != wanted);
+    if result.as_ref().map_or(true, bad)
+        && let Some(folder) = std::env::var_os("DASH_TEST_KEEP")
+    {
+        let _ = crate::upgrade::copy_folder(&place.home, Path::new(&folder));
+    }
     // Whatever happened, the list of apps is as before.
     if listed().is_some() {
         Command::new("reg")
-            .args(["delete", ENTRY, "/f"])
+            .args(["delete", &entry()?, "/f"])
             .creation_flags(NO_WINDOW)
             .output()?;
     }
@@ -507,10 +530,13 @@ fn steps(place: &Place, old: &Path, new: &Path, version: &str, port: u16) -> Res
     checks.push(("all gone", place.state(), NOTHING));
 
     // An earlier version, with a tab.
-    let before = Running(place.command(old).spawn()?);
-    before.answer(YES)?;
-    before.answer(OK)?;
-    before.end()?;
+    std::fs::create_dir_all(place.programs())?;
+    for file in std::fs::read_dir(old)? {
+        let file = file?;
+        std::fs::copy(file.path(), place.programs().join(file.file_name()))?;
+    }
+    make_icon(&place.shortcut(), &program)?;
+    place.write_entry("0.1.0-beta.1")?;
     let story = format!("http://127.0.0.1:{port}/story");
     let (dash, hand) = open(place, &["--tab", &story])?;
     let name = "A story";
@@ -526,20 +552,24 @@ fn steps(place: &Place, old: &Path, new: &Path, version: &str, port: u16) -> Res
         is(words.contains("settings all stay")),
         "true",
     ));
-    setup.press("Update")?;
-    setup.says("dash is still open")?;
-    checks.push(("not while dash is open", same(&old_program), "true"));
     checks.push(("silent neither", silent(&[])?, "1"));
     setup.close()?;
     checks.push(("silent says why", silent(&[])?, "2"));
+    checks.push(("not while dash is open", same(&old_program), "true"));
+    let mut setup = Setup::open(place, new)?;
+    setup.press("Close dash and update")?;
+    dash.end()?;
+    let dash = Started::from(&program)?;
+    setup.program.end()?;
+    dash.close()?;
+    // What an even newer dash has written, this one may not be able to read.
+    place.write_entry("9.0.0")?;
     let mut setup = Setup::open(place, new)?;
     setup.press("Update")?;
-    setup.says("dash is still open")?;
-    close(dash, &hand)?;
-    setup.press("Try again")?;
-    setup.says("dash is up to date")?;
-    setup.press("Close")?;
-    setup.program.end()?;
+    setup.says("You have a newer dash")?;
+    setup.close()?;
+    checks.push(("silent refuses as well", silent(&[])?, "1"));
+    place.write_entry(version)?;
     checks.push(("updated", same(&right), "true"));
     let names = std::fs::read_dir(place.programs())?.flatten();
     let mut names: Vec<_> = names.map(|it| it.file_name().into_string()).collect();
@@ -676,5 +706,33 @@ struct Far(PathBuf);
 impl Drop for Far {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_setup_of_the_users_is_never_started() {
+        assert!(is_for_tests(br"..Software\dash-tests\Uninstall.."));
+        assert!(!is_for_tests(b"a setup without any"));
+        let real = br"Software\Microsoft\Windows\CurrentVersion\Uninstall\dash";
+        assert!(!is_for_tests(real));
+        assert!(!is_for_tests(
+            &[br"Software\dash-tests\".as_slice(), real].concat()
+        ));
+    }
+
+    #[test]
+    #[should_panic(expected = "is not a folder of a test")]
+    fn real_folders_are_refused() {
+        let real = PathBuf::from(r"C:\Users\somebody\AppData\Local");
+        let place = Place {
+            home: real.clone(),
+            local: real.clone(),
+            roaming: real,
+        };
+        let _ = place.command(Path::new("dash.exe"));
     }
 }

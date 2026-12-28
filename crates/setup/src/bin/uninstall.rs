@@ -14,6 +14,7 @@ const HELP: &str = "dash-uninstall [--silent [--delete-data]]
 Ends with 0: removed, 1: failed, 2: dash is open.";
 
 fn main() -> ExitCode {
+    setup::load_only_from_windows();
     let words: Vec<_> = std::env::args().skip(1).collect();
     if words
         .iter()
@@ -28,14 +29,15 @@ fn main() -> ExitCode {
         Ok(false) => {}
         Err(error) => return failed(&Trouble::Other(error.to_string())),
     }
-    let mut remover = match Remover::new() {
-        Ok(remover) => remover,
-        Err(trouble) => return failed(&trouble),
-    };
     let Some(_one) = only_one() else {
         return failed(&Trouble::Other(
             "dash is being installed or removed already.".into(),
         ));
+    };
+    setup::tidy();
+    let mut remover = match Remover::new() {
+        Ok(remover) => remover,
+        Err(trouble) => return failed(&trouble),
     };
     // In a window, the user decides that there.
     if silent {

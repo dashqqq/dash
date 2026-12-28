@@ -534,8 +534,8 @@ impl BrowserWindow {
             return stage.dot;
         }
         match self.layout {
-            Layout::Vertical => LEDGE_DOT,
-            Layout::Horizontal => SMALL_DOT,
+            Layout::Vertical if !self.is_slim() => LEDGE_DOT,
+            _ => SMALL_DOT,
         }
     }
 
@@ -569,7 +569,7 @@ impl BrowserWindow {
             _ if let Some(stage) = stage => (stage.width, ground.y - theme::TOOLBAR_HEIGHT, None),
             Layout::Vertical => {
                 let above = theme::TOOLBAR_HEIGHT + px(40.);
-                let width = theme::SIDEBAR_WIDTH - theme::SPACE_2 * 2.;
+                let width = self.side_width - theme::SPACE_2 * 2.;
                 (width, ground.y - above, None)
             }
             Layout::Horizontal => {
@@ -591,7 +591,7 @@ impl BrowserWindow {
             width: dots(width),
             height: dots(height).max(0.),
             still: self.reduced_motion,
-            tiny: stage.is_none() && self.layout == Layout::Horizontal,
+            tiny: stage.is_none() && (self.layout == Layout::Horizontal || self.is_slim()),
             drop: drop.map(dots),
             perch: perch.map(|place| {
                 (
@@ -638,6 +638,7 @@ impl BrowserWindow {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let status = self.company.it.as_ref()?.status();
+        let slim = self.is_slim();
         let foot = div()
             .flex_none()
             .child(
@@ -664,7 +665,8 @@ impl BrowserWindow {
                     .items_center()
                     .text_size(theme::TEXT_SMALL)
                     .text_color(theme.muted)
-                    .child(div().truncate().child(status)),
+                    // There is no room to read it. Its button says the same.
+                    .when(!slim, |foot| foot.child(div().truncate().child(status))),
             );
         Some(foot.into_any_element())
     }
@@ -867,9 +869,11 @@ impl BrowserWindow {
             // A tab is being dragged, or text is being marked.
             return;
         }
+        // Far outside is how the window says that the pointer has left. That is no fast hand.
+        let has_left = event.position.x < px(-5_000.);
         let picture = it.picture(now, false);
         let from_middle = (at.0 - picture.x, at.1 - picture.up);
-        if it.pointer(Some(from_middle), now) {
+        if it.pointer((!has_left).then_some(from_middle), now) {
             self.move_companion(window, cx);
             cx.notify();
         }

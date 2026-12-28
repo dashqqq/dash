@@ -1,0 +1,23 @@
+[package]
+name = "update"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "What a new version of dash must prove, and where an update keeps its notes"
+
+[features]
+# For tests: makes keys and signs. Real updates are signed by scripts/update-key.ps1.
+sign = []
+
+[dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+] }
+
+[dev-dependencies]
+update = { path = ".", features = ["sign"] }
+
+[lints]
+workspace = true

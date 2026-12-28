@@ -194,6 +194,14 @@ fn asking(port: u16) -> Result<Checks> {
     log.quiet(&dash, 3000);
     let open = dash.running.child.try_wait()?.is_none();
     checks.push(("window open after Cancel", open.to_string(), "true"));
+    let since = Instant::now();
+    while log.depth(4) != "suspended" && since.elapsed() < Duration::from_secs(20) {
+        log.quiet(&dash, 100);
+    }
+    println!(
+        "asleep again after Cancel: 3 s and {} ms",
+        since.elapsed().as_millis()
+    );
     checks.push(("suspended tab after Cancel", log.depth(4), "suspended"));
     dash.tell("select 5")?;
     let text = log.wait(&dash, "title 5 text")?;

@@ -24,6 +24,8 @@ function Copy-Text([string]$from, [string]$to) {
 }
 
 $env:DASH_PAYLOAD = $null
+# Only for tests: another place in the registry.
+$env:DASH_TEST_ENTRY = $null
 if ($Dash) {
     $built = Join-Path $root 'target\setup-build'
     $env:CARGO_TARGET_DIR = $built

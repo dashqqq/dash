@@ -238,7 +238,8 @@ pub fn run(port: u16) -> Result<()> {
         frame,
         wrong: 0,
     };
-    it.test.run(&["companion off", "fill-history 2000"])?;
+    it.test
+        .run(&["test-pointer on", "companion off", "fill-history 2000"])?;
     thread::sleep(Duration::from_secs(1));
     it.all("window, active", Use::Active)?;
     it.all("window, under the pointer", Use::Pointed)?;
