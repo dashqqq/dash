@@ -5,7 +5,7 @@
 use std::{process::ExitCode, sync::atomic::AtomicBool};
 
 use setup::{
-    Trouble, VERSION, engine, folder_from,
+    Trouble, VERSION, careful, engine, folder_from,
     installer::{Installer, Step, World, put},
     only_one,
     pack::Packed,
@@ -16,7 +16,8 @@ use setup::{
 /// The files of dash, put in when the release is packed.
 const PAYLOAD: &[Packed] = include!(concat!(env!("OUT_DIR"), "/payload.rs"));
 
-const HELP: &str = "dash-setup [--silent] [--after-dash] [--folder=C:\\some\\folder] [--desktop] [--no-start-menu]
+const HELP: &str = "dash-setup [--silent] [--after-dash] [--folder=C:\\some\\folder] [--move] [--desktop] [--no-start-menu]
+--move: a dash that is here already goes to that folder. Without it, it is updated where it is.
 Ends with 0: installed, 1: failed, 2: dash is open, 3: installed, but Microsoft WebView2 is missing.";
 
 fn main() -> ExitCode {
@@ -37,28 +38,36 @@ fn main() -> ExitCode {
         Ok(installer) => installer,
         Err(trouble) => return failed(&trouble),
     };
-    let (mut silent, mut after_dash) = (false, false);
+    let (mut silent, mut after_dash, mut moves) = (false, false, false);
+    let mut wanted = None;
     for word in std::env::args().skip(1) {
         match word.as_str() {
             "--silent" | "/S" => silent = true,
             // dash has started this, has asked the user, and is closing.
             "--after-dash" => after_dash = true,
+            "--move" => moves = true,
             "--desktop" => installer.wishes.desktop = true,
             "--no-start-menu" => installer.wishes.start_menu = false,
-            _ if word.starts_with("--folder=") => {
-                let folder = match folder_from(&word["--folder=".len()..]) {
-                    Ok(folder) => folder,
-                    Err(trouble) => return failed(&trouble),
-                };
-                // An installed dash stays where it is.
-                if installer.found.is_none() {
-                    installer.wishes.folder = folder;
-                }
-            }
+            _ if word.starts_with("--folder=") => match folder_from(&word["--folder=".len()..]) {
+                Ok(folder) => wanted = Some(folder),
+                Err(trouble) => return failed(&trouble),
+            },
             _ => {
                 eprintln!("{HELP}");
                 return ExitCode::from(1);
             }
+        }
+    }
+    if let Some(folder) = wanted {
+        match &installer.found {
+            // Two of them would share one entry in Windows' list of apps, and one could never be
+            // removed there.
+            Some(found) if silent && !moves => eprintln!(
+                "dash is in {} already and is updated there. --move moves it.",
+                found.folder.display()
+            ),
+            // In the window, the user is asked.
+            _ => installer.wish_folder(folder),
         }
     }
     if silent {
@@ -70,7 +79,7 @@ fn main() -> ExitCode {
             &|_, _| {},
         ) {
             Ok(note) => {
-                if let Some(note) = note {
+                for note in note.into_iter().chain(careful::empty_earlier()) {
                     eprintln!("{note}");
                 }
                 ExitCode::from(if engine::is_there() { 0 } else { 3 })

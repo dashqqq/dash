@@ -82,7 +82,8 @@ impl SearchEngine {
         if input.trim().is_empty() || is_on_this_pc(input) {
             return None;
         }
-        Some(typed_address(input).unwrap_or_else(|| self.search(input)))
+        // An address goes to its own site, and only a search goes to somebody else.
+        typed_address(input).or_else(|| (!names_a_file(input)).then(|| self.search(input)))
     }
 }
 
@@ -102,6 +103,83 @@ pub fn typed_address(input: &str) -> Option<String> {
 
 /// What dash says instead of opening or searching for the path of a file.
 pub const NO_FILES: &str = "dash can't open files yet";
+
+/// The same for a path among other words.
+pub const NOT_SEARCHED: &str = "A path of this PC is not sent to a search engine";
+
+/// Why dash neither opens nor searches for this, if it doesn't.
+pub fn refusal(input: &str) -> Option<&'static str> {
+    if is_on_this_pc(input) {
+        Some(NO_FILES)
+    } else {
+        (typed_address(input).is_none() && names_a_file(input)).then_some(NOT_SEARCHED)
+    }
+}
+
+/// Folders that are the same on every PC, and tell nothing about anybody. People search for them.
+const SAME_EVERYWHERE: [&str; 5] = [
+    "windows",
+    "program files",
+    "program files (x86)",
+    "programdata",
+    "users",
+];
+
+/// Whether there is a path among these words that can tell something about the user: of a folder
+/// that not every PC has, of somebody's own folder, or in a network. Also without its drive.
+pub fn names_a_file(input: &str) -> bool {
+    let lower = input.to_ascii_lowercase().replace('/', "\\");
+    let bytes = lower.as_bytes();
+    // Nothing that belongs to a longer word: "abc:\", or a web address with its two slashes.
+    let begins = |at: usize| {
+        let before = lower[..at].chars().next_back();
+        before.is_none_or(|it| !it.is_alphanumeric() && !matches!(it, ':' | '\\' | '.' | '-' | '_'))
+    };
+    let own = |rest: &str| {
+        let same = SAME_EVERYWHERE.iter().find(|&&it| {
+            let after = rest.strip_prefix(it).map(|rest| rest.chars().next());
+            after.is_some_and(|next| next.is_none_or(|it| !it.is_alphanumeric()))
+        });
+        match same {
+            // Somebody's folder.
+            Some(&"users") => named(rest.strip_prefix("users\\").unwrap_or_default()),
+            Some(_) => false,
+            None => named(rest),
+        }
+    };
+    let is_there = |mark: &str, test: &dyn Fn(usize, &str) -> bool| {
+        let places = lower.match_indices(mark);
+        places
+            .into_iter()
+            .any(|(at, _)| test(at, &lower[at + mark.len()..]))
+    };
+    let on_a_drive = is_there(":\\", &|at, rest| {
+        at > 0 && bytes[at - 1].is_ascii_alphabetic() && begins(at - 1) && own(rest)
+    });
+    // What was written with \ and not with /, or it would be a web address without its scheme.
+    let in_the_network = input.match_indices("\\\\").any(|(at, _)| {
+        begins(at)
+            && input[at + 2..]
+                .split_once('\\')
+                .is_some_and(|(name, rest)| named(name) && named(rest))
+    });
+    let without_drive = is_there("users\\", &|at, rest| {
+        let slash = lower[..at].ends_with('\\');
+        begins(at - usize::from(slash)) && input[at..].contains('\\') && named(rest)
+            || slash && begins(at - 1) && named(rest)
+    });
+    let is_file_address = is_there("file:\\\\", &|at, _| begins(at));
+    let is_filled_in = is_there("%userprofile%\\", &|_, rest| named(rest))
+        || is_there("$env:", &|_, rest| {
+            let folder = rest.trim_start_matches(|it: char| it.is_alphanumeric() || it == '_');
+            folder.strip_prefix('\\').is_some_and(named)
+        });
+    on_a_drive || in_the_network || without_drive || is_file_address || is_filled_in
+}
+
+fn named(rest: &str) -> bool {
+    rest.starts_with(|it: char| it.is_alphanumeric() || matches!(it, '_' | '$' | '.'))
+}
 
 /// Whether this is the place of a file or a folder, on this PC or in its network. In quotes, as
 /// Explorer copies it, and also if it is only half typed.
@@ -247,6 +325,48 @@ mod tests {
         ];
         for (input, expected) in cases {
             assert_eq!(resolve(input).as_deref(), Some(expected), "{input}");
+        }
+    }
+
+    #[test]
+    fn a_path_among_words_is_not_searched_for() {
+        for input in [
+            r"open C:\Users\mira\letter.docx please",
+            "why is C:/Users/mira/letter.docx locked",
+            r"error in (D:\Private\taxes 2026.xlsx)",
+            r"copy \\attic\photos\2019 to a stick",
+            r"what is \Users\mira\AppData",
+            r"delete Users\mira\Desktop\old.txt",
+            "see /Users/mira/notes.txt",
+            "open file:///C:/Users/mira/x.pdf now",
+            r"where is %USERPROFILE%\Desktop\x",
+            r"clean $env:TEMP\mira",
+        ] {
+            assert!(names_a_file(input), "{input}");
+            assert_eq!(resolve(input), None, "{input}");
+            assert!(refusal(input).is_some(), "{input}");
+        }
+        for input in [
+            r"what is C:\Windows\System32\svchost.exe",
+            r"C++ and C:\ drive full",
+            r"can I delete C:\Program Files (x86)\Common Files",
+            "what is in C:/Users",
+            "users/groups in linux",
+            "active users per month",
+            "https://a.example/users/mira",
+            "a.example/users/mira",
+            "see https://a.example/users/mira and tell me",
+            r"regex \d+\s*",
+            r"latex \\ newline",
+            "1:\\2",
+            "and/or, he/she",
+            "what does file: mean",
+            "%appdata% meaning",
+            r"what is %APPDATA%\Microsoft",
+            "powershell $env:PATH empty",
+        ] {
+            assert!(!names_a_file(input), "{input}");
+            assert!(resolve(input).is_some(), "{input}");
         }
     }
 

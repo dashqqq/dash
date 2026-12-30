@@ -53,7 +53,7 @@ fn pressable(
 pub fn icon_button(
     id: &'static str,
     name: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     theme: &'static Theme,
 ) -> Stateful<gpui::Div> {
     let radius = theme.shape.radius;

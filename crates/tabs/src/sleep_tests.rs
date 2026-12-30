@@ -775,3 +775,27 @@ fn a_game_unloads_all_that_may_go_a_few_at_a_time() {
     }
     assert_eq!(bench.tabs.active().page, Page::Loaded);
 }
+
+#[test]
+fn the_steered_tab_stays_awake_until_the_user_stops() {
+    let mut it = Bench::new();
+    (it.low_memory, it.over_budget, it.game) = (true, true, true);
+    it.tabs.set_steered(Some(it.b));
+    it.pass(90 * MINUTE);
+    assert!(!it.b().is_asleep());
+    assert_eq!(it.tabs.busy(it.b), Some(KeepAwake::Steered));
+    // Another one is chosen: never two at a time.
+    it.tabs.set_steered(Some(it.a));
+    assert_eq!(it.tabs.busy(it.b), None);
+    it.pass(6 * MINUTE);
+    assert!(it.b().is_asleep());
+}
+
+#[test]
+fn the_user_can_put_the_steered_tab_to_sleep() {
+    let mut it = Bench::new();
+    it.tabs.set_steered(Some(it.b));
+    it.tabs.sleep_now(it.b);
+    it.pass(3);
+    assert!(it.b().is_asleep());
+}

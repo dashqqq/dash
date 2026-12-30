@@ -93,6 +93,7 @@ fn why(held: Held) -> &'static str {
         Held::Awake(KeepAwake::Download) => "is downloading",
         Held::Awake(KeepAwake::DevTools) => "has developer tools open",
         Held::Awake(KeepAwake::Pinned) => "is pinned",
+        Held::Awake(KeepAwake::Steered) => "has video shortcuts on",
         Held::Awake(KeepAwake::Site) => "is on a site that never sleeps",
         Held::Unsaved => "has text you have not sent",
         Held::Pdf => "shows a PDF, which would lose its place",

@@ -44,7 +44,10 @@ use windows::{
     },
     core::{HSTRING, Interface, Owned, w},
 };
-use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+use winreg::{
+    RegKey,
+    enums::{HKEY_CURRENT_USER, KEY_SET_VALUE},
+};
 
 use guard::{ENTRY, stay_out};
 use pack::Packed;
@@ -128,6 +131,48 @@ pub fn found() -> Option<Found> {
             folder,
             version: read("DisplayVersion"),
         })
+}
+
+/// The value of dash's entry that names the folder it has moved out of, until that one is empty.
+const MOVED_FROM: &str = "MovedFrom";
+
+/// Where a dash still lies that has moved, because the PC went off or a file was in use.
+pub fn left_behind() -> Option<PathBuf> {
+    let entry = RegKey::predef(HKEY_CURRENT_USER).open_subkey(ENTRY).ok()?;
+    let read = |name: &str| folder_from(&entry.get_value::<String, _>(name).ok()?).ok();
+    let earlier = read(MOVED_FROM)?;
+    let is_other = !read("InstallLocation").is_some_and(|it| is_same(&it, &earlier));
+    // Without the uninstaller the other files may be somebody else's by now.
+    (is_other && earlier.join(UNINSTALLER).is_file()).then_some(earlier)
+}
+
+/// Deletes what is left of a dash that has moved. The folder, if that did not work: it is
+/// remembered, and the next setup and the uninstaller try again.
+pub fn leave_earlier() -> Option<PathBuf> {
+    let earlier = left_behind();
+    if let Some(earlier) = &earlier
+        && (in_use(&earlier.join(PROGRAM)) || remove_files(earlier).is_err())
+    {
+        return Some(earlier.clone());
+    }
+    forget_earlier();
+    None
+}
+
+fn forget_earlier() {
+    let entry = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(ENTRY, KEY_SET_VALUE);
+    if let Ok(entry) = entry {
+        // Mostly there is none.
+        let _ = entry.delete_value(MOVED_FROM);
+    }
+}
+
+/// Whether both are one folder. It can have a long and a short name, or a link that leads to it.
+pub fn is_same(one: &Path, two: &Path) -> bool {
+    let whole = |it: &Path| fs::canonicalize(it).unwrap_or_else(|_| it.into());
+    whole(one)
+        .as_os_str()
+        .eq_ignore_ascii_case(whole(two).as_os_str())
 }
 
 /// A folder that somebody typed.
@@ -384,6 +429,8 @@ fn in_use(program: &Path) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wishes {
     pub folder: PathBuf,
+    /// The folder of the dash that moves to this one. It stays whole until the new one works.
+    pub from: Option<PathBuf>,
     /// The user's data, if there is any. It is copied before a new version may change it.
     pub data: Option<PathBuf>,
     pub start_menu: bool,
@@ -396,25 +443,50 @@ impl Wishes {
         let Some(found) = found else {
             return Ok(Self {
                 folder: usual_folder()?,
+                from: None,
                 data: profile(),
                 start_menu: true,
                 desktop: false,
             });
         };
-        let program = found.folder.join(PROGRAM);
+        // If the PC went off in the middle of a move, they still lead to the earlier folder.
+        let folders = [Some(found.folder.clone()), left_behind()];
+        let leads = |link: &Path| {
+            let mut programs = folders.iter().flatten().map(|it| it.join(PROGRAM));
+            programs.any(|program| leads_to(link, &program))
+        };
         Ok(Self {
             folder: found.folder.clone(),
+            from: None,
             data: profile(),
-            start_menu: leads_to(&start_link()?, &program),
-            desktop: leads_to(&desktop_link()?, &program),
+            start_menu: leads(&start_link()?),
+            desktop: leads(&desktop_link()?),
         })
+    }
+
+    /// The folder in which the dash works that is there until now.
+    pub fn home(&self) -> &Path {
+        self.from.as_deref().unwrap_or(&self.folder)
     }
 }
 
 /// Installs dash or replaces an earlier one. Returns what did not work although dash is installed.
 pub fn install(wishes: &Wishes, job: &Job) -> Result<Option<String>> {
+    if wishes.from.is_some() && FILES.iter().any(|it| wishes.folder.join(it).exists()) {
+        return Err(Trouble::Taken(wishes.folder.clone()));
+    }
     put_files(&wishes.folder, job)?;
     let program = wishes.folder.join(PROGRAM);
+    let earlier = wishes.from.clone().or_else(left_behind);
+    let earlier = earlier.map(|it| it.join(PROGRAM));
+    let is_earlier = |link: &Path| earlier.as_ref().is_some_and(|it| leads_to(link, it));
+    // From here on, both folders are known, whatever happens.
+    let bytes = job.files.iter().map(|it| it.size).sum();
+    if let Some(from) = &wishes.from {
+        let noted =
+            note_earlier(from).and_then(|()| add_entry(&wishes.folder, Some(bytes), VERSION));
+        noted.map_err(|error| Trouble::Other(error.to_string()))?;
+    }
     let mut missing = Vec::new();
     for (wanted, link, name) in [
         (wishes.start_menu, start_link()?, "the Start menu"),
@@ -422,17 +494,18 @@ pub fn install(wishes: &Wishes, job: &Job) -> Result<Option<String>> {
     ] {
         if wanted {
             // One that is there already stays as the user has it, with its keys and its picture.
-            if !leads_to(&link, &program) && make_shortcut(&link, &program).is_err() {
+            if !leads_to(&link, &program)
+                && make_shortcut(&link, &program, is_earlier(&link)).is_err()
+            {
                 missing.push(name);
             }
-        } else if leads_to(&link, &program) {
+        } else if leads_to(&link, &program) || is_earlier(&link) {
             // An icon that the user does not want any more. It does no harm if it stays.
             stay_out(&link);
             let _ = fs::remove_file(&link);
         }
     }
-    let bytes = job.files.iter().map(|it| it.size).sum();
-    if add_entry(&wishes.folder, Some(bytes), VERSION).is_err() {
+    if wishes.from.is_none() && add_entry(&wishes.folder, Some(bytes), VERSION).is_err() {
         missing.push("Windows' list of apps");
     }
     Ok((!missing.is_empty()).then(|| {
@@ -444,6 +517,43 @@ pub fn install(wishes: &Wishes, job: &Job) -> Result<Option<String>> {
     }))
 }
 
+fn note_earlier(from: &Path) -> io::Result<()> {
+    let (entry, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(ENTRY)?;
+    entry.set_value(MOVED_FROM, &from.display().to_string())
+}
+
+/// Which icons lead to a dash.
+pub(crate) fn icons_of(folder: &Path) -> Vec<PathBuf> {
+    let links = [start_link(), desktop_link()].into_iter().flatten();
+    links
+        .filter(|link| leads_to(link, &folder.join(PROGRAM)))
+        .collect()
+}
+
+/// The move did not work: the dash in `from`, whose files nobody has touched, is the one that
+/// counts again, with these icons, and nothing stays in the new folder.
+pub(crate) fn undo_move(from: &Found, to: &Path, icons: &[PathBuf]) -> Result<()> {
+    let bad = |error: io::Error| Trouble::Other(error.to_string());
+    let version = from.version.as_deref().unwrap_or(VERSION);
+    add_entry(&from.folder, None, version).map_err(bad)?;
+    // The new folder is now the one to be emptied, also if the PC goes off here.
+    note_earlier(to).map_err(bad)?;
+    for link in icons_of(to) {
+        if !icons.contains(&link) {
+            stay_out(&link);
+            let _ = fs::remove_file(&link);
+        }
+    }
+    for link in icons {
+        // It led to that dash before, or has been taken away. An icon is not worth stopping for.
+        if !leads_to(link, &from.folder.join(PROGRAM)) {
+            let _ = make_shortcut(link, &from.folder.join(PROGRAM), link.is_file());
+        }
+    }
+    leave_earlier();
+    Ok(())
+}
+
 /// Deletes what dash installed, and this data. Other files stay, and then so does the folder.
 /// Nothing is deleted if dash is open.
 pub fn remove(folder: &Path, data: &[PathBuf], progress: &dyn Fn(usize, usize)) -> Result<()> {
@@ -451,13 +561,13 @@ pub fn remove(folder: &Path, data: &[PathBuf], progress: &dyn Fn(usize, usize)) 
     if in_use(&program) {
         return Err(Trouble::Open);
     }
+    let mut ours = icons_of(folder);
+    ours.extend(left_behind().iter().flat_map(|it| icons_of(it)));
+    // First what a move has left somewhere else: afterwards nobody would know about it.
+    if let Some(earlier) = leave_earlier() {
+        return Err(Trouble::Held(earlier.join(PROGRAM)));
+    }
     let aside = move_aside(data)?;
-    let links = [start_link(), desktop_link()];
-    let ours: Vec<_> = links
-        .into_iter()
-        .flatten()
-        .filter(|link| leads_to(link, &program))
-        .collect();
     if let Err(trouble) = remove_files(folder) {
         move_back(&aside);
         return Err(trouble);
@@ -620,7 +730,8 @@ fn remove_files(folder: &Path) -> Result<()> {
     Ok(())
 }
 
-fn make_shortcut(link: &Path, program: &Path) -> windows::core::Result<()> {
+/// If the user has it already, everything else in it stays, such as its keys.
+fn make_shortcut(link: &Path, program: &Path, is_there: bool) -> windows::core::Result<()> {
     stay_out(link);
     // SAFETY: Ordinary use of the shell's own object on this thread, which is prepared
     // for it first. The strings outlive the calls.
@@ -628,6 +739,11 @@ fn make_shortcut(link: &Path, program: &Path) -> windows::core::Result<()> {
         // Preparing it twice is harmless.
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let shell: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        if is_there {
+            shell
+                .cast::<IPersistFile>()?
+                .Load(&HSTRING::from(link), STGM_READ)?;
+        }
         shell.SetPath(&HSTRING::from(program))?;
         if let Some(folder) = program.parent() {
             shell.SetWorkingDirectory(&HSTRING::from(folder))?;
@@ -665,13 +781,7 @@ fn target_of(link: &Path) -> Option<PathBuf> {
 
 /// Whether this is a link to that program.
 fn leads_to(link: &Path, program: &Path) -> bool {
-    // The same folder can have a long and a short name.
-    let whole = |it: &Path| fs::canonicalize(it).unwrap_or_else(|_| it.into());
-    target_of(link).is_some_and(|target| {
-        whole(&target)
-            .as_os_str()
-            .eq_ignore_ascii_case(whole(program).as_os_str())
-    })
+    target_of(link).is_some_and(|target| is_same(&target, program))
 }
 
 /// Adds dash to the list of apps in Windows Settings.
@@ -1028,8 +1138,14 @@ mod tests {
         put_files(&place.0, &first()).unwrap();
         let link = place.0.join("dash.lnk");
         assert!(!leads_to(&link, &place.0.join(PROGRAM)));
-        make_shortcut(&link, &place.0.join(PROGRAM)).unwrap();
+        make_shortcut(&link, &place.0.join(PROGRAM), false).unwrap();
         assert!(leads_to(&link, &place.0.join("DASH.exe")));
+        // After a move, it leads to the other one.
+        let other = Folder::new("shortcut-moved");
+        put_files(&other.0, &first()).unwrap();
+        make_shortcut(&link, &other.0.join(PROGRAM), true).unwrap();
+        assert!(leads_to(&link, &other.0.join(PROGRAM)));
+        make_shortcut(&link, &place.0.join(PROGRAM), true).unwrap();
         assert!(!leads_to(&link, &place.0.join("README.md")));
     }
 }

@@ -58,6 +58,8 @@ pub enum BrowserEvent {
     Checked(i64, &'static str),
     /// What dash knows about the video of a page.
     Film(String),
+    /// For the test of "Show again".
+    Again(String),
     /// What the list of links shows.
     Links(String),
     /// The page waits until the user says what it may use.
@@ -276,6 +278,7 @@ pub(super) fn busy_label(busy: KeepAwake) -> &'static str {
         KeepAwake::Call => "Awake, in a call",
         KeepAwake::Download => "Awake, downloading",
         KeepAwake::DevTools => "Awake, developer tools open",
+        KeepAwake::Steered => "Awake, video shortcuts are on",
         KeepAwake::Pinned | KeepAwake::Site => "Awake",
     }
 }
@@ -365,7 +368,7 @@ impl BrowserWindow {
         self.tick_downloads(window, cx);
         self.look_at_pace(pulse.hour);
         self.look_at_captures();
-        self.tick_updates(window, cx);
+        self.tick_updates(pulse.left_alone, window, cx);
         let effects = self.sleep.with_rules(|rules| self.tabs.tick(now, rules));
         if !effects.is_empty() {
             self.apply(effects, window, cx);

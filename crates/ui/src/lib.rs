@@ -34,6 +34,7 @@ pub use browser_window::{
     Answer, BrowserEvent, BrowserWindow, Control, DownloadControl, LoginPlace, LoginStep,
     MovingStep, Pulse, Startup, TestTimes, UpdateStep, opens_a_page,
 };
+pub use browser_window::{guide::GuideStep, news::NewsStep, steer::Step as VideoStep};
 pub use commands::claims_key;
 pub use downloads::HELPERS;
 pub use icons::Icons;
@@ -100,6 +101,13 @@ pub enum Action {
     Install,
     /// The taskbar button of this window asks for attention.
     Flash(HostWindow),
+    /// Windows shall give these two keys to this window, also while another program is in front.
+    /// Nothing gives them back. The answer goes to `BrowserWindow::video_keys_answered`.
+    VideoKeys {
+        window: HostWindow,
+        turn: u32,
+        keys: Option<[u32; 2]>,
+    },
 }
 
 /// Waits until GPUI can be used. Call this after every other wait in a task, right

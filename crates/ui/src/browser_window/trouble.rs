@@ -346,7 +346,7 @@ impl BrowserWindow {
                 .flex()
                 .flex_col()
                 .gap(theme::SPACE_3)
-                .children(self.ads_state(theme))
+                .children(self.ads_state(theme, cx))
                 .child(self.moving_view(theme, window, cx))
                 .into_any_element(),
         };
@@ -593,14 +593,22 @@ impl BrowserWindow {
     }
 
     /// What came of the answer, on the step after it.
-    fn ads_state(&self, theme: &'static Theme) -> Option<impl IntoElement> {
+    fn ads_state(
+        &self,
+        theme: &'static Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         if !self.choices.ads_answered {
             return None;
         }
         let words = match self.blocker.trouble() {
-            Some(trouble) => format!("Ad blocking is off. {trouble} You find it in Settings."),
+            Some(trouble) => format!("Ad blocking is off. {trouble} It is in Settings too."),
             None => format!("Ad blocking: {}", self.blocker.status()),
         };
+        let again = self.blocker.trouble().map(|_| {
+            text_button("ads-again", "Try again", theme)
+                .on_click(Self::on_click(cx, |this, _, cx| this.want_blocking(cx)))
+        });
         Some(
             div()
                 .id("ads-state")
@@ -611,7 +619,8 @@ impl BrowserWindow {
                 .gap(theme::SPACE_2)
                 .text_color(theme.muted)
                 .child(icon(icons::SHIELD, theme.muted))
-                .child(div().flex_1().min_w_0().child(words)),
+                .child(div().flex_1().min_w_0().child(words))
+                .children(again),
         )
     }
 

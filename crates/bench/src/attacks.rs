@@ -67,7 +67,11 @@ fn answer(path: &str) -> Vec<u8> {
             "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\
              Connection: close\r\n{more}\r\n"
         );
-        [head.into_bytes(), vec![b'x'; size]].concat()
+        // Never seen before: Windows stops doubting a file that it has met often enough.
+        let new = std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0_u8);
+        let mut body = format!("{new:016x}").into_bytes();
+        body.resize(size, b'x');
+        [head.into_bytes(), body].concat()
     };
     match name {
         "/name" | "/large-name" => {

@@ -419,6 +419,20 @@ pub fn read_links(core: &ICoreWebView2, done: impl FnOnce(Option<Vec<PageLink>>)
     });
 }
 
+/// A few selected words on one line, outside of any field.
+pub fn read_words(core: &ICoreWebView2, done: impl FnOnce(Option<String>) + 'static) {
+    evaluate(core, include_str!("words.js"), move |words| {
+        done(words.as_ref().and_then(Value::as_str).and_then(few_words));
+    });
+}
+
+/// Not more than anybody would look for. Longer or several lines are no search.
+fn few_words(selected: &str) -> Option<String> {
+    let words = selected.trim();
+    let fits = !words.is_empty() && words.chars().count() <= 100;
+    (fits && !words.contains(char::is_control)).then(|| words.to_owned())
+}
+
 /// What the page or its selection shows, as a tree. Nothing typed into a field is in it.
 pub fn read_page(
     core: &ICoreWebView2,
@@ -544,6 +558,15 @@ fn parse_history(answer: &Value) -> Option<(Vec<(i64, String)>, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_few_words_are_looked_for() {
+        assert_eq!(few_words("  Käse 🧀 \n").as_deref(), Some("Käse 🧀"));
+        assert!(few_words(&"é".repeat(100)).is_some());
+        for not in ["", " \n ", "one\ntwo", "a\tb", &"é".repeat(101)] {
+            assert_eq!(few_words(not), None, "{not:?}");
+        }
+    }
 
     #[test]
     fn history_is_read_from_the_engines_answer() {

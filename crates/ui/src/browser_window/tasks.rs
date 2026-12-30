@@ -144,58 +144,67 @@ impl BrowserWindow {
     ) -> AnyElement {
         let active = self.tabs.active().id;
         let tabs = self.tabs.list().iter().filter(|tab| tab.id != active);
-        let tabs =
-            tabs.map(|tab| {
-                let id = tab.id;
-                let blocker = self.tabs.busy(id);
-                let state = match (tab.page, tab.is_asleep(), blocker) {
-                    (Page::Unloaded, ..) if tab.url.is_empty() => "No page",
-                    (Page::Unloaded, ..) => "Asleep, page closed",
-                    (_, true, _) => "Asleep",
-                    (Page::Crashed { .. }, ..) => "Stopped working",
-                    (Page::Loaded, _, Some(busy)) => busy_label(busy),
-                    (Page::Loaded, ..) => "Awake",
-                };
-                let can_sleep = tab.page == Page::Loaded
-                    && !tab.is_asleep()
-                    && self.tabs.sleep_blocker(id).is_none();
-                let name: SharedString = tab_label(tab).to_owned().into();
-                let usage = self.tasks.tabs.get(&id).copied();
-                let spoken = match usage {
-                    Some(usage) => {
-                        format!("{name}, {state}, {} MB, processor {}", usage.mb, cpu(usage))
-                    }
-                    None => format!("{name}, {state}"),
-                };
-                let button = |kind: &'static str, label: &'static str| {
-                    quiet_button(kind, label, theme)
-                        .id((kind, id.0 as usize))
-                        .aria_label(format!("{label}: {name}"))
-                };
-                Self::task_line(name.clone(), state, usage, theme)
-                    .id(("task", id.0))
-                    .role(Role::ListItem)
-                    .aria_label(spoken)
-                    .rounded(theme.shape.radius)
-                    .child(div().w(SLEEP).flex_none().flex().justify_end().when(
-                        can_sleep,
-                        |place| {
+        let tabs = tabs.map(|tab| {
+            let id = tab.id;
+            let blocker = self.tabs.busy(id);
+            let state = match (tab.page, tab.is_asleep(), blocker) {
+                (Page::Unloaded, ..) if tab.url.is_empty() => "No page",
+                (Page::Unloaded, ..) => "Asleep, page closed",
+                (_, true, _) => "Asleep",
+                (Page::Crashed { .. }, ..) => "Stopped working",
+                (Page::Loaded, _, Some(busy)) => busy_label(busy),
+                (Page::Loaded, ..) => "Awake",
+            };
+            let can_sleep = tab.page == Page::Loaded
+                && !tab.is_asleep()
+                && self.tabs.sleep_blocker(id).is_none();
+            let steered = self.steer.tab() == Some(id);
+            let name: SharedString = tab_label(tab).to_owned().into();
+            let usage = self.tasks.tabs.get(&id).copied();
+            let spoken = match usage {
+                Some(usage) => {
+                    format!("{name}, {state}, {} MB, processor {}", usage.mb, cpu(usage))
+                }
+                None => format!("{name}, {state}"),
+            };
+            let button = |kind: &'static str, label: &'static str| {
+                quiet_button(kind, label, theme)
+                    .id((kind, id.0 as usize))
+                    .aria_label(format!("{label}: {name}"))
+            };
+            Self::task_line(name.clone(), state, usage, theme)
+                .id(("task", id.0))
+                .role(Role::ListItem)
+                .aria_label(spoken)
+                .rounded(theme.shape.radius)
+                .child(
+                    div()
+                        .w(SLEEP)
+                        .flex_none()
+                        .flex()
+                        .justify_end()
+                        .when(steered, |place| {
+                            place.child(button("stop-steering", "Stop").on_click(cx.listener(
+                                |this, _, window, cx| this.stop_steering(None, window, cx),
+                            )))
+                        })
+                        .when(can_sleep && !steered, |place| {
                             place.child(button("sleep", "Sleep").on_click(cx.listener(
                                 move |this, _, window, cx| {
                                     this.change_tab(id, TabAction::SleepNow, window, cx);
                                     cx.notify();
                                 },
                             )))
-                        },
-                    ))
-                    .child(button("close-task", "Close").w(CLOSE).on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            this.close_tab(id, window, cx);
-                            cx.notify();
-                        },
-                    )))
-                    .into_any_element()
-            });
+                        }),
+                )
+                .child(button("close-task", "Close").w(CLOSE).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        this.close_tab(id, window, cx);
+                        cx.notify();
+                    },
+                )))
+                .into_any_element()
+        });
         let tabs: Vec<_> = tabs.collect();
         let title = |text: &'static str| {
             div()

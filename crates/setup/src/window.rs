@@ -551,6 +551,8 @@ impl<News: 'static> Window<News> {
         let view = self.inner.view.borrow().clone();
         let id = match () {
             _ if view.options.as_ref().is_some_and(|it| !it.fixed) => FOLDER,
+            // Windows chooses the answer that gets the keyboard.
+            _ if view.choice.as_ref().is_some_and(|it| it.1 == 1) => SECOND,
             _ if view.choice.is_some() => FIRST,
             _ if view.main.is_some() => MAIN,
             _ => OTHER,

@@ -59,7 +59,7 @@ impl BrowserWindow {
         }
         let (mut left, mut top) = self.tabs_size();
         top += theme::TOOLBAR_HEIGHT;
-        if self.find.is_some() {
+        if self.find.is_some() || self.tab_search.open {
             top += theme::BAR_HEIGHT;
         }
         if self.has_notice() {

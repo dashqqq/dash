@@ -66,6 +66,8 @@ enum State {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Anchor {
     Address,
+    /// Below the field that finds a tab.
+    Tabs,
     /// The search box of a new tab.
     Search,
     MainMenu,
@@ -76,6 +78,10 @@ pub(super) enum Anchor {
     Key,
     Film,
     Downloads,
+    /// Below the button for the steps that the companion holds.
+    Guide,
+    /// What an update has brought. It comes by itself, so the page keeps the keyboard.
+    News,
     Pointer(Point<Pixels>),
     /// The menu of a text field, which keeps the keyboard.
     Field(Point<Pixels>),
@@ -104,7 +110,10 @@ impl PopupWindow {
 
     /// Its rows go with what is being typed, and Enter fits the text.
     pub(super) fn follows_typing(&self) -> bool {
-        matches!(self.anchor, Some(Anchor::Address | Anchor::Search))
+        matches!(
+            self.anchor,
+            Some(Anchor::Address | Anchor::Search | Anchor::Tabs)
+        )
     }
 
     pub(super) fn shows_name(&self) -> bool {
@@ -175,8 +184,8 @@ impl BrowserWindow {
     /// The typed text itself, then open tabs, bookmarks and history that match.
     fn suggest(&self, text: &str) -> Vec<Row> {
         let engine = &self.choices.engine;
-        if address::is_on_this_pc(text) {
-            return vec![Row::Note(address::NO_FILES.into())];
+        if let Some(why) = address::refusal(text) {
+            return vec![Row::Note(why.into())];
         }
         let Some(url) = engine.resolve(text) else {
             return Vec::new();
@@ -238,7 +247,12 @@ impl BrowserWindow {
         let run = |icon, label: &'static str, keys: &'static str, command| {
             Row::new(label, keys, Choice::Run(command)).icon(icon)
         };
-        let mut rows = vec![run(icons::PLUS, "New tab", "Ctrl+T", Command::NewTab)];
+        let mut rows = Vec::new();
+        if self.steer.tab().is_some() {
+            rows.extend(self.steer_row(self.tabs.active().id));
+            rows.push(Row::Separator);
+        }
+        rows.push(run(icons::PLUS, "New tab", "Ctrl+T", Command::NewTab));
         if self.tabs.can_reopen() {
             rows.push(run(
                 icons::AGAIN,
@@ -247,6 +261,12 @@ impl BrowserWindow {
                 Command::ReopenTab,
             ));
         }
+        rows.push(run(
+            icons::FIND,
+            "Find a tab",
+            "Ctrl+Shift+A",
+            Command::FindTab,
+        ));
         rows.push(run(
             icons::MASK,
             "New private window",
@@ -276,6 +296,8 @@ impl BrowserWindow {
                 rows.push(run(icons::AGENT, "Agent mode…", "", Command::Agent));
             }
             rows.push(run(icons::SLIDERS, "Settings", "Ctrl+,", Command::Settings));
+            let news = Choice::News(crate::NewsStep::Show);
+            rows.push(Row::new("What's new", "", news).icon(icons::STAR));
         }
         rows.push(run(icons::EXPAND, "Fullscreen", "F11", Command::Fullscreen));
         // A private window has no settings page. Elsewhere these are only there.
@@ -345,6 +367,10 @@ impl BrowserWindow {
             ),
             Row::Separator,
         ];
+        if let Some(row) = self.steer_row(self.tabs.active().id) {
+            let at = rows.len() - 1;
+            rows.insert(at, row);
+        }
         let url = &self.tabs.active().url;
         if netcheck::Target::of(url).is_some() {
             rows.push(run(icons::PATH, "Why won't it load?", "", Command::WhyNot));
@@ -440,6 +466,9 @@ impl BrowserWindow {
         if !tab.url.is_empty() || tab.muted {
             rows.insert(rows.len() - 2, item(mute, "", TabAction::Mute(!tab.muted)));
         }
+        if self.steer.tab() == Some(id) {
+            rows.extend(self.steer_row(id));
+        }
         if tab.page == Page::Loaded && !tab.is_asleep() {
             rows.push(match self.tabs.sleep_blocker(id) {
                 Some(_) => Row::Off("Sleep now".into(), "Developer tools open".into()),
@@ -525,7 +554,7 @@ impl BrowserWindow {
             let text = text_input::in_one_line(&text);
             if let Some(url) = self.choices.engine.resolve(&text) {
                 self.open(url, window, cx);
-            } else if address::is_on_this_pc(&text) {
+            } else if address::refusal(&text).is_some() {
                 // What it is about stays in sight.
                 window.focus(&field.focus_handle(cx), cx);
                 field.update(cx, |input, cx| input.set_text(&text, window, cx));
@@ -557,7 +586,7 @@ impl BrowserWindow {
         cx: &mut Context<Self>,
     ) {
         // Any menu ends typing in the address bar. The full name of a tab is only looked at.
-        let only_seen = matches!(anchor, Anchor::Name(..) | Anchor::Notice);
+        let only_seen = matches!(anchor, Anchor::Name(..) | Anchor::Notice | Anchor::News);
         let for_tab = self.popup.tab.take();
         let in_field = matches!(anchor, Anchor::Address | Anchor::Field(_));
         if self.address_focused(window, cx) && !only_seen && !in_field {
@@ -565,9 +594,11 @@ impl BrowserWindow {
         }
         // The arrow keys and Enter belong to the list, wherever it was opened from.
         match anchor {
-            Anchor::Name(..) | Anchor::Notice => {}
+            Anchor::Name(..) | Anchor::Notice | Anchor::News => {}
             // The user has gone to a field to type.
-            Anchor::Address | Anchor::Search | Anchor::Field(_) => self.popup.page_waits = false,
+            Anchor::Address | Anchor::Search | Anchor::Tabs | Anchor::Field(_) => {
+                self.popup.page_waits = false
+            }
             _ => {
                 if self.page_has_focus {
                     self.popup.page_waits = true;
@@ -596,7 +627,7 @@ impl BrowserWindow {
         let rows: Vec<_> = rows.collect();
         // The downloads panel is filled again while the user works in it.
         self.popup.lists += 1;
-        let again = anchor == Anchor::Downloads && self.popup.is_at(anchor);
+        let again = matches!(anchor, Anchor::Downloads) && self.popup.is_at(anchor);
         self.popup_list.update(cx, |list, cx| {
             if again {
                 list.refresh(rows, cx);
@@ -665,19 +696,29 @@ impl BrowserWindow {
         let (left, top, width) = match anchor {
             Anchor::Address => {
                 let left = tabs_width + views::ADDRESS_LEFT;
-                let width = viewport.width - views::ADDRESS_RIGHT - beside - left;
+                let right = views::ADDRESS_RIGHT + self.guide_button_width(window);
+                let width = viewport.width - right - beside - left;
                 (left, below_toolbar, width.max(px(160.)))
+            }
+            Anchor::Tabs => {
+                let (left, width) = self.tab_search_place(window);
+                (
+                    left,
+                    tabs_height + theme::TOOLBAR_HEIGHT + theme::BAR_HEIGHT,
+                    width,
+                )
             }
             Anchor::Search => {
                 let (left, bottom, width) = self.search_box(window);
                 (left, bottom + theme::SPACE_1, width)
             }
-            Anchor::MainMenu | Anchor::Notice => {
+            Anchor::MainMenu | Anchor::Notice | Anchor::Guide | Anchor::News => {
                 let left = viewport.width - theme::MENU_WIDTH - theme::SPACE_2 - beside;
                 (left, below_toolbar, theme::MENU_WIDTH)
             }
             Anchor::Star | Anchor::Shield | Anchor::Key | Anchor::Film => {
-                let right = viewport.width - views::ADDRESS_RIGHT - beside;
+                let right = views::ADDRESS_RIGHT + self.guide_button_width(window);
+                let right = viewport.width - right - beside;
                 (right - theme::MENU_WIDTH, below_toolbar, theme::MENU_WIDTH)
             }
             Anchor::Downloads => {
@@ -835,7 +876,7 @@ impl BrowserWindow {
 
     /// The user goes on with the page. A notice can still be read meanwhile.
     pub(super) fn page_goes_first(&mut self, cx: &mut Context<Self>) {
-        if !self.popup.is_at(Anchor::Notice) {
+        if !self.popup.is_at(Anchor::Notice) && !self.popup.is_at(Anchor::News) {
             self.hide_popup(cx);
         }
     }

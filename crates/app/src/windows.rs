@@ -332,7 +332,15 @@ impl Windows {
                         messages::Told::SideButton(host, forward) if view.host() == host => {
                             view.side_button(forward, window, cx);
                         }
+                        messages::Told::VideoKey(host, turn, which) if view.host() == host => {
+                            view.video_key(turn, which);
+                        }
+                        messages::Told::VideoKeys(host, turn, taken) if view.host() == host => {
+                            view.video_keys_answered(turn, taken, window, cx);
+                        }
                         messages::Told::Ends(_)
+                        | messages::Told::VideoKey(..)
+                        | messages::Told::VideoKeys(..)
                         | messages::Told::PageHasKeyboard(_)
                         | messages::Told::SideButton(..) => {}
                         messages::Told::Locked => view.pc_locked(cx),

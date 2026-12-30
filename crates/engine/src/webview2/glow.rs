@@ -14,7 +14,7 @@ use crate::Colors;
 
 pub const CALLED: &str = "Runtime.bindingCalled";
 
-const WORLD: &str = "dash";
+pub const WORLD: &str = "dash";
 const BINDING: &str = "dashVideo";
 
 /// Where the script runs in the current document, once it does.

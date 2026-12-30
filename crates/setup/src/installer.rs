@@ -2,6 +2,7 @@
 
 use std::{
     fs, io,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -17,7 +18,7 @@ use windows::{
 use crate::{
     Found, Job, Trouble, VERSION, Wishes, bo,
     careful::{self, Phase},
-    engine, folder_from, folder_in, found,
+    engine, folder_from, folder_in, found, is_same,
     pack::Packed,
     running,
     window::{Event, Options, Reporter, View, Window},
@@ -65,6 +66,8 @@ pub struct Installer {
     pub found: Option<Found>,
     /// dash was open, and is again afterwards.
     pub is_open: bool,
+    /// The user wants the dash that is there in another folder.
+    pub moves: bool,
     pub step: Step,
     note: Option<String>,
     stop: Arc<AtomicBool>,
@@ -77,7 +80,8 @@ impl Installer {
         let wishes = Wishes::new(found.as_ref())?;
         Ok(Self {
             world,
-            is_open: running::is_open(&wishes.folder, wishes.data.as_deref()),
+            is_open: running::is_open(wishes.home(), wishes.data.as_deref()),
+            moves: false,
             wishes,
             found,
             step: Step::Start,
@@ -101,14 +105,23 @@ impl Installer {
                     Some(old) => format!("Version {VERSION} replaces {old}."),
                     None => format!("Version {VERSION} replaces the one that you have."),
                 };
+                let place = self.found.as_ref().map(|it| short(&it.folder));
                 View {
                     title: "Update dash".into(),
                     text: format!("{first}\nYour tabs, history, passwords and settings all stay."),
-                    main: some(if self.is_open {
-                        "Close dash and update"
-                    } else {
-                        "Update"
+                    main: some(match (self.moves, self.is_open) {
+                        (true, _) => "Next",
+                        (false, true) => "Close dash and update",
+                        (false, false) => "Update",
                     }),
+                    other: some("Cancel"),
+                    choice: Some((
+                        [
+                            format!("Update it where it is\n{}", place.unwrap_or_default()),
+                            "Move it to another folder\nYou choose it on the next page".into(),
+                        ],
+                        self.moves.into(),
+                    )),
                     ..bare
                 }
             }
@@ -130,17 +143,26 @@ impl Installer {
                 ..bare
             },
             Step::Options(trouble) => {
+                let bare_title = if self.moves { "Move dash" } else { "Options" };
                 let (title, text) = trouble
                     .as_ref()
-                    .map_or(("Options", String::new()), |it| it.words(true));
+                    .map_or((bare_title, String::new()), |it| it.words(true));
+                let text = match trouble {
+                    None if self.moves => MOVES.into(),
+                    _ => text,
+                };
                 View {
                     title: title.into(),
                     text,
-                    main: some("Done"),
+                    main: some(match (self.moves, self.is_open) {
+                        (true, true) => "Close dash and move",
+                        (true, false) => "Move",
+                        _ => "Done",
+                    }),
                     other: some("Back"),
                     options: Some(Options {
                         folder: self.wishes.folder.display().to_string(),
-                        fixed: is_update,
+                        fixed: false,
                         start_menu: self.wishes.start_menu,
                         desktop: self.wishes.desktop,
                     }),
@@ -164,7 +186,9 @@ impl Installer {
             },
             Step::Working(phase, progress) => View {
                 bo: bo::BRINGS,
-                title: if is_update {
+                title: if self.moves {
+                    "Moving dash"
+                } else if is_update {
                     "Updating dash"
                 } else {
                     "Installing dash"
@@ -180,7 +204,7 @@ impl Installer {
                 ..bare
             },
             Step::Failed(trouble) => {
-                let can_move = !is_update;
+                let can_move = !is_update || self.moves;
                 let (title, text) = trouble.words(can_move);
                 let (main, other) = match trouble {
                     Trouble::Damaged | Trouble::Older | Trouble::NoWayBack(..) => ("Close", None),
@@ -206,7 +230,9 @@ impl Installer {
             }
             Step::Done(note) => View {
                 bo: bo::GLAD,
-                title: if is_update {
+                title: if self.moves {
+                    "dash has moved"
+                } else if is_update {
                     "dash is up to date"
                 } else {
                     "dash is installed"
@@ -273,18 +299,26 @@ impl Installer {
         self.found.is_some() || self.is_open
     }
 
+    /// Goes to this folder, or stays where it is.
+    pub fn wish_folder(&mut self, folder: PathBuf) {
+        let from = self.found.as_ref().map(|it| it.folder.clone());
+        self.wishes.from = from.filter(|it| !is_same(it, &folder));
+        self.moves = self.wishes.from.is_some();
+        self.wishes.folder = folder;
+    }
+
     /// Closes dash first, if it is open.
     fn begin(&mut self, reporter: Reporter<News>) {
         self.stop = Arc::default();
         let (wishes, stop) = (self.wishes.clone(), self.stop.clone());
         let data = wishes.data.as_deref();
-        if running::is_open(&wishes.folder, data) {
+        if running::is_open(wishes.home(), data) {
             self.is_open = true;
             self.step = Step::Closing;
             let again = self.ask_again.clone();
             thread::spawn(move || {
                 let data = wishes.data.as_deref();
-                let closed = running::ask_to_close(&wishes.folder, data, &stop, &again);
+                let closed = running::ask_to_close(wishes.home(), data, &stop, &again);
                 reporter.send(News::Closed(closed));
             });
             return;
@@ -299,10 +333,11 @@ impl Installer {
             let tell = |phase, part| reporter.send(News::Progress(phase, part));
             let done = put(&world, found.as_ref(), &wishes, &stop, &tell);
             let done = done.and_then(|note| {
+                let mut left = None;
                 if starts && (world.has_engine)() {
-                    careful::first_start(&wishes, &tell)?;
+                    left = careful::first_start(found.as_ref(), &wishes, &tell)?;
                 }
-                Ok(note)
+                Ok(note.or(left))
             });
             reporter.send(News::Installed(done));
         });
@@ -352,11 +387,19 @@ impl Installer {
             }
             (Event::Close, _) => return false,
 
-            (Event::Main, Step::Start) => self.begin(window.reporter()),
+            (Event::Chosen(which), Step::Start) if self.found.is_some() => self.moves = which == 1,
+            (Event::Main, Step::Start) if self.moves => self.step = Step::Options(None),
+            (Event::Main, Step::Start) => {
+                if let Some(found) = &self.found {
+                    let folder = found.folder.clone();
+                    self.wish_folder(folder);
+                }
+                self.begin(window.reporter());
+            }
             (Event::Other, Step::Start) if self.found.is_none() => {
                 self.step = Step::Options(None);
             }
-            // Escape on the page with one button.
+            // Cancel.
             (Event::Other, Step::Start) => return false,
 
             (Event::Change, Step::Options(_)) => {
@@ -369,28 +412,37 @@ impl Installer {
                 let options = window.options();
                 self.wishes.start_menu = options.start_menu;
                 self.wishes.desktop = options.desktop;
-                self.step = match folder_from(&options.folder) {
-                    _ if options.fixed => Step::Start,
+                let stays = |it: &PathBuf| {
+                    let found = self.found.as_ref();
+                    found.is_some_and(|found| is_same(it, &found.folder))
+                };
+                let trouble = match folder_from(&options.folder) {
+                    Ok(folder) if stays(&folder) => Trouble::Same,
                     Ok(folder) => {
-                        self.wishes.folder = folder;
-                        Step::Start
-                    }
-                    Err(trouble) => {
-                        let mut view = Self::view(self);
-                        let (title, text) = trouble.words(true);
-                        (view.title, view.text) = (title.into(), text);
-                        // What was typed stays, to be corrected.
-                        view.options = Some(options);
-                        window.show(view);
+                        let moves = self.moves;
+                        self.wish_folder(folder);
+                        self.step = Step::Start;
+                        if moves {
+                            self.begin(window.reporter());
+                        }
+                        window.show(self.view());
                         return true;
                     }
+                    Err(trouble) => trouble,
                 };
+                let mut view = Self::view(self);
+                let (title, text) = trouble.words(true);
+                (view.title, view.text) = (title.into(), text);
+                // What was typed stays, to be corrected.
+                view.options = Some(options);
+                window.show(view);
+                return true;
             }
             (Event::Other, Step::Options(_)) => self.step = Step::Start,
 
             (Event::Main, Step::Failed(Trouble::DidNotStart { is_back: true })) => {
                 // The earlier one. It has nobody to report to.
-                let _ = careful::start(&self.wishes.folder);
+                let _ = careful::start(self.wishes.home());
                 return false;
             }
             (
@@ -404,7 +456,8 @@ impl Installer {
             ) => return false,
             (Event::Main, Step::Failed(_)) => self.begin(window.reporter()),
             (Event::Other, Step::Failed(trouble)) => {
-                if self.found.is_some() || !trouble.is_about_the_folder() {
+                let can_move = self.found.is_none() || self.moves;
+                if !can_move || !trouble.is_about_the_folder() {
                     return false;
                 }
                 self.step = Step::Options(None);
@@ -412,12 +465,13 @@ impl Installer {
 
             (Event::Main, Step::Done(_)) => {
                 let (reporter, wishes) = (window.reporter(), self.wishes.clone());
+                let found = self.found.clone();
                 self.step = Step::Working(Phase::Starting, 0);
                 self.note = None;
                 self.is_open = true;
                 thread::spawn(move || {
-                    let done = careful::first_start(&wishes, &|_, _| {});
-                    reporter.send(News::Installed(done.map(|()| None)));
+                    let done = careful::first_start(found.as_ref(), &wishes, &|_, _| {});
+                    reporter.send(News::Installed(done));
                 });
             }
             (Event::Other, Step::Done(_) | Step::EngineMissing | Step::GettingEngine(_)) => {
@@ -457,6 +511,22 @@ impl Installer {
         window.show(self.view());
         true
     }
+}
+
+const MOVES: &str = "Your tabs, passwords and settings stay as they are.\n\
+                     If dash is on your taskbar, put it there again afterwards.";
+
+/// A long path without its middle. The drive and the end say most.
+fn short(folder: &Path) -> String {
+    const MOST: usize = 52;
+    let whole = folder.display().to_string();
+    let count = whole.chars().count();
+    if count <= MOST {
+        return whole;
+    }
+    let start: String = whole.chars().take(12).collect();
+    let end: String = whole.chars().skip(count - (MOST - 13)).collect();
+    format!("{start}…{end}")
 }
 
 /// Installs, and says in thousandths how much is written.
@@ -499,7 +569,7 @@ fn open_page(window: &Window<News>) {
 
 #[cfg(test)]
 mod tests {
-    use std::{path::PathBuf, sync::atomic::AtomicUsize};
+    use std::sync::atomic::AtomicUsize;
 
     use super::*;
     use crate::{PROGRAM, pack, write_all};

@@ -181,10 +181,16 @@ fn send_file(mut writer: TcpStream, name: &str, start: usize) -> Result<()> {
             size - 1
         ),
     };
+    // A program keeps its name: the engine asks about it.
+    let kind = if name.ends_with(".held.exe") {
+        ""
+    } else {
+        ".bin"
+    };
     write!(
         writer,
         "HTTP/1.1 {status}\r\nContent-Type: application/octet-stream\r\n\
-         Content-Disposition: attachment; filename={name}.bin\r\nETag: \"{name}\"\r\n\
+         Content-Disposition: attachment; filename={name}{kind}\r\nETag: \"{name}\"\r\n\
          Accept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         rest.len()
     )?;
@@ -223,6 +229,8 @@ fn page(path: &str) -> (&'static str, String) {
                 .into(),
         ),
         "/story" => ("text/html", STORY.into()),
+        "/words" => ("text/html", WORDS.into()),
+        "/steps" => ("text/html", STEPS.into()),
         "/story-plain" => ("text/html", STORY.replace("onload = () => getSelection().selectAllChildren(part);", "")),
         "/story-ears" => ("text/html", STORY.replace("onload = () => getSelection().selectAllChildren(part);", "onload = () => getSelection().selectAllChildren(part); for (const n of ['mousedown','mouseup','auxclick','blur','focus']) addEventListener(n, e => document.title += ' ' + n);")),
         "/counter" => ("text/html", COUNTER.into()),
@@ -305,6 +313,59 @@ because a page is more than its menus. It goes on for a while, so that there is 
 <p style="display:none">SECRET-HIDDEN</p><textarea>SECRET-TYPED</textarea>
 <script>const it = 'SECRET-SCRIPT';</script></main>
 <script>onload = () => getSelection().selectAllChildren(part);</script>"#;
+
+/// Steps to give to the companion.
+const STEPS: &str = r#"<!doctype html><meta charset=utf-8><title>Steps</title>
+<style>button{display:block;height:30px;user-select:none} #wide{word-break:break-all}</style>
+<ol id=four><li>Open the case.<li>Take &lt;b&gt;it&lt;/b&gt; out &amp; look.<li>नमस्ते 👨‍👩‍👧<li>Close the case.</ol>
+<p id=one>Only this</p><p id=wide>long</p><div id=many style="height:120px;overflow:hidden"></div>
+<input id=field value="typed here" aria-label="typed here">
+<input id=secret type=password value="hunter two" aria-label=secret>
+<div id=editor contenteditable>written here</div>
+<script>
+wide.textContent = 'é'.repeat(501);
+for (let n = 0; n < 31; n++) many.append(Object.assign(document.createElement('div'), { textContent: 'line ' + n }));
+const all = it => () => { document.activeElement.blur(); getSelection().selectAllChildren(it); };
+const jobs = {
+  Four: all(four), One: all(one), 'Too long': all(wide), 'Too many': all(many),
+  'A field': () => { field.focus(); field.select(); },
+  'A password': () => { secret.focus(); secret.select(); },
+  'An editor': () => { editor.focus(); getSelection().selectAllChildren(editor); },
+};
+for (const [name, job] of Object.entries(jobs)) {
+  const button = document.createElement('button');
+  button.textContent = name;
+  button.onmousedown = event => event.preventDefault();
+  button.onclick = job;
+  document.body.prepend(button);
+}
+</script>"#;
+
+/// Things that can be selected.
+const WORDS: &str = r#"<!doctype html><title>Words</title>
+<style>button{display:block;height:34px;user-select:none}</style>
+<p id=few>blue door</p><p id=two>first line<br>second line</p><p id=long></p><p>a blue door again</p>
+<input id=secret type=password value="hunter two"><input id=field value="typed here">
+<div id=editor contenteditable>written here</div>
+<script>
+long.textContent = 'many words '.repeat(30);
+const jobs = {
+  Nothing: () => { document.activeElement.blur(); getSelection().removeAllRanges(); },
+  'Two lines': () => { document.activeElement.blur(); getSelection().selectAllChildren(two); },
+  Password: () => { secret.focus(); secret.select(); },
+  Field: () => { field.focus(); field.select(); },
+  Editor: () => { editor.focus(); getSelection().selectAllChildren(editor); },
+  Long: () => { document.activeElement.blur(); getSelection().selectAllChildren(long); },
+  'A few': () => { document.activeElement.blur(); getSelection().selectAllChildren(few); },
+};
+for (const [name, job] of Object.entries(jobs)) {
+  const button = document.createElement('button');
+  button.textContent = name;
+  button.onmousedown = event => event.preventDefault();
+  button.onclick = job;
+  document.body.append(button);
+}
+</script>"#;
 
 /// Like a busy news page: thousands of elements and 40 MB of script data.
 const ARTICLE: &str = r#"<!doctype html><title>Article</title><body><script>

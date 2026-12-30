@@ -1126,7 +1126,7 @@ impl BrowserWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.company.it.is_some() == on {
+        if self.company.it.is_some() == on || (!on && self.guide_stops_leaving(window, cx)) {
             return;
         }
         self.save_setting(ON, if on { "on" } else { "off" });
@@ -1157,6 +1157,7 @@ impl BrowserWindow {
         self.company.timer = None;
         self.company.frames = false;
         self.show_companion_name(window, cx);
+        self.tell_helper();
         self.tell_news(News::TaskDone, window, cx);
         self.update_companion(window, cx);
         cx.notify();
@@ -1202,6 +1203,7 @@ impl BrowserWindow {
         if let Some(it) = &mut self.company.it {
             it.name = name;
         }
+        self.tell_helper();
         cx.notify();
     }
 }

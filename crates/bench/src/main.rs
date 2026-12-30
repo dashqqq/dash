@@ -3,6 +3,7 @@
 //! Each run uses a new profile. dash is asked to quit. The only process this tool
 //! ever stops is one it started and still holds a handle to.
 
+mod again;
 mod agent;
 mod aligned;
 mod attacks;
@@ -122,6 +123,8 @@ usage: bench <what> [--runs N] [--settle SECONDS] [--minutes N]
   idle       CPU use with nine suspended and nine unloaded websites
   companions how they react, and what they cost at rest and walking (--runs 3)
   speed      Smart Speed beside WebView2, Chrome and Edge, with six servers (--runs 5)
+  again      the last seconds of a video once more; DASH_AGAIN_FROM: a film of YouTube
+  steer      the keys that show it again while another program is in front
   films      saving videos: streams, protected ones, breaks, pauses, crashes
   everyday   folders by kind, files that are there already, checksums, links of a page
   fast       downloads that dash fetches itself: taking over, stops, crashes, changes
@@ -223,6 +226,8 @@ fn main() -> Result<()> {
         "everyday" => everyday::run(),
         "fast" => fast::run(),
         "films" => films::run(),
+        "again" => again::run(port),
+        "steer" => again::steer(port),
         "glow" => glow::check(port),
         "glow-cost" => glow::cost(settings.runs, port),
         "idle" => idle::run(settings.runs),

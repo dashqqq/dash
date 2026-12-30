@@ -60,9 +60,25 @@ Chrome and Edge, measured the same way, needed less. They also showed the first 
 | 3 | 117 MB | 3715 |
 | 4 | 125 MB | 3717 |
 
-**The test failed.** The last hour is 6.8 % above the third, and the limit is 5 %. From the first hour to the last it is 21 %. For each tab, WebView2's
+**The test failed.** With beta.1, on 27 December 2026, the last hour is 6.8 % above the third, and the limit is 5 %. From the first hour to the last it is 21 %. For each tab, WebView2's
 browser process kept about 7 KB and its network process about 3 KB. A plain window with WebView2 and without dash showed the same.
+
+The same test with the next two versions. Neither passed:
+
+| Hour | beta.2, 29 December | beta.3, 30 December |
+|---|---|---|
+| 1 | 107.0 MB | 89.8 MB |
+| 2 | 113.8 MB | 92.3 MB |
+| 3 | 118.2 MB | 95.8 MB |
+| 4 | 126.6 MB | 100.4 MB |
+| Third to fourth hour | 7.1 % | 4.8 % |
+
+The test cuts off the decimals before it compares. So with beta.3 it sees 95 and 100 MB and says "failed", at 4.8 % and a limit of 5 %. We left it so. One run of each version.
+
+## An hour of video
+
+beta.3, 30 December 2026, measured with a test that comes with the next version: a video in front of ten tabs. Memory in the four quarters: 167, 151, 158 and 153 MB. 1.75 to 1.87 % of the processor. 25 pictures a second, 24.7 in the slowest minute.
 
 ## Not measured
 
-A start after switching on the PC, memory with ad blocking on, an hour of video, and any other PC.
+A start after switching on the PC, memory with ad blocking on, and any other PC.

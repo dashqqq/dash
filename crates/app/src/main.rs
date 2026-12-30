@@ -482,6 +482,10 @@ fn run_action(engine: &impl BrowserEngine, action: Action) {
             native::flash(window);
             Ok(())
         }
+        Action::VideoKeys { window, turn, keys } => {
+            messages::video_keys(window, turn, keys);
+            Ok(())
+        }
         Action::Engine(command) => {
             engine.execute(command);
             Ok(())

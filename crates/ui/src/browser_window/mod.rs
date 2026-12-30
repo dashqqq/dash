@@ -11,6 +11,7 @@ mod films;
 mod focus;
 mod geometry;
 pub(crate) mod graphics;
+pub(crate) mod guide;
 pub(crate) mod leftovers;
 mod library;
 mod light;
@@ -19,6 +20,7 @@ mod logins;
 mod markdown;
 mod moving;
 mod new_tab;
+pub(crate) mod news;
 mod path;
 mod pc;
 mod permissions;
@@ -26,7 +28,9 @@ mod popup;
 mod settings;
 mod side;
 mod sleep;
+pub mod steer;
 mod strip;
+mod tab_search;
 mod tasks;
 mod transfers;
 mod trouble;
@@ -302,10 +306,17 @@ pub struct BrowserWindow {
     /// The tab under the pointer, whose whole name appears soon.
     named_tab: Option<TabId>,
     /// Which tabs were asleep when the pointer came to the sidebar, while it is there.
-    held_rows: Option<HashMap<TabId, bool>>,
+    rows: strip::Rows,
     name_timer: Option<Task<()>>,
     address: Entity<TextInput>,
     find_input: Entity<TextInput>,
+    /// The page is asked for its selected words. This was in the field before.
+    find_asks: Option<(TabId, String)>,
+    find_selected: bool,
+    /// The steps that the companion holds. Nowhere else.
+    guide: Option<guide::Guide>,
+    guide_explained: bool,
+    tab_search: tab_search::TabSearch,
     /// The large box on the page of a new tab.
     search: Entity<TextInput>,
     find: Option<FindResult>,
@@ -342,6 +353,7 @@ pub struct BrowserWindow {
     page_turn: u64,
     graphics: graphics::Graphics,
     updates: updates::Updates,
+    steer: steer::Steer,
     /// The way to a site, while the user looks into it.
     path: Option<path::Path>,
     logins: logins::Logins,
@@ -399,6 +411,7 @@ impl BrowserWindow {
         } = startup;
         let address = cx.new(|cx| TextInput::new("Search or enter address", cx).takes_all());
         let find_input = cx.new(|cx| TextInput::new("Find in page", cx));
+        let tab_field = cx.new(|cx| TextInput::new("Find a tab", cx));
         let search = cx.new(|cx| TextInput::new("Search the web", cx));
         let popup_list = cx.new(|_| PopupList::default());
         let tab_scroll = ScrollHandle::new();
@@ -451,6 +464,12 @@ impl BrowserWindow {
                     shown: shown.shown,
                 });
             }),
+            cx.subscribe_in(&tab_field, window, |this, _, _: &Edited, window, cx| {
+                this.show_found_tabs(false, window, cx);
+            }),
+            cx.on_blur(&tab_field.focus_handle(cx), window, |this, window, cx| {
+                this.end_tab_search(window, cx);
+            }),
             cx.subscribe_in(&find_input, window, |this, _, _: &Edited, _, cx| {
                 this.find_edited(cx);
             }),
@@ -472,6 +491,7 @@ impl BrowserWindow {
             &address,
             &search,
             &find_input,
+            &tab_field,
             &library.search,
             &library.title,
             &library.url,
@@ -584,10 +604,18 @@ impl BrowserWindow {
             tab_scroll,
             follow: RefCell::default(),
             named_tab: None,
-            held_rows: None,
+            rows: strip::Rows::default(),
             name_timer: None,
             address,
             find_input,
+            find_asks: None,
+            find_selected: false,
+            guide: None,
+            guide_explained: false,
+            tab_search: tab_search::TabSearch {
+                field: tab_field,
+                open: false,
+            },
             search,
             find: None,
             find_waiting: None,
@@ -611,6 +639,7 @@ impl BrowserWindow {
             page_turn: 0,
             graphics: graphics::Graphics::new(&saved.settings),
             updates: updates::Updates::new(update_place.as_ref(), &saved.settings),
+            steer: steer::Steer::new(&saved.settings),
             path: None,
             logins: logins::Logins::new(logins, &saved.settings),
             moving: moving::Moving::new(browsers.filter(|_| !private), scratch),
@@ -866,6 +895,7 @@ impl BrowserWindow {
                 device,
                 allowed,
             } => self.permission_found(origin, device, allowed),
+            EngineEvent::WordsRead(id, words) => self.find_words(TabId(id.0), words, window, cx),
             EngineEvent::PageRead { id, selected, tree } => {
                 self.page_read(TabId(id.0), selected, tree, window, cx);
             }
@@ -901,6 +931,20 @@ impl BrowserWindow {
                 if self.tabs.active().id == TabId(id.0) {
                     self.find_film(TabId(id.0));
                 }
+            }
+            EngineEvent::AgainDone(id, what, trouble) => {
+                cx.emit(BrowserEvent::Again(format!(
+                    "{} {what:?} {trouble:?}",
+                    id.0
+                )));
+                self.steered(TabId(id.0), what, trouble, window, cx);
+            }
+            EngineEvent::AgainTold(id, told) => {
+                cx.emit(BrowserEvent::Again(format!("{} {told:?}", id.0)));
+                self.steered_later(TabId(id.0), told, window, cx);
+            }
+            EngineEvent::AgainStands(id, state) => {
+                cx.emit(BrowserEvent::Again(format!("{} state {state}", id.0)));
             }
             EngineEvent::VideoChanged(id, plays) => {
                 self.video_changed(TabId(id.0), plays, window, cx);
@@ -959,6 +1003,7 @@ impl BrowserWindow {
                 self.permissions.new_document(TabId(id.0));
                 self.program_page_gone(TabId(id.0), window, cx);
                 self.video_changed(TabId(id.0), false, window, cx);
+                self.steered_page_goes(TabId(id.0), window, cx);
                 let effects = self.tabs.content_arrived(TabId(id.0));
                 self.apply(effects, window, cx);
             }
@@ -1077,6 +1122,10 @@ impl BrowserWindow {
                     && let Some(find) = &mut self.find
                 {
                     *find = FindResult { active, count };
+                    // The engine begins behind what is selected, and that is the one meant.
+                    if active > 0 && std::mem::take(&mut self.find_selected) && count > 1 {
+                        self.command_active(ViewCommand::FindStep { forward: false });
+                    }
                     self.find_waiting = None;
                 }
             }
@@ -1115,8 +1164,9 @@ impl BrowserWindow {
         let (url, background) = match choice {
             MenuChoice::OpenLink(url) => (url, true),
             MenuChoice::OpenPicture(url) => (url, true),
-            MenuChoice::Search(words) if address::is_on_this_pc(&words) => {
-                self.say_done(address::NO_FILES, window, cx);
+            MenuChoice::Give(steps) => return self.take_guide(steps, window, cx),
+            MenuChoice::Search(words) if let Some(why) = address::refusal(&words) => {
+                self.say_done(why, window, cx);
                 return;
             }
             MenuChoice::Search(words) => (self.choices.engine.search(&words), false),
@@ -1368,6 +1418,8 @@ impl BrowserWindow {
             self.notice = None;
             self.place_page(window, cx);
         }
+        self.steering_follows(window, cx);
+        self.show_found_tabs(true, window, cx);
         self.refresh_tab_menu(window, cx);
         let name = if self.private { "dash private" } else { "dash" };
         window.set_window_title(&format!("{} - {name}", tab_label(self.tabs.active())));
@@ -1652,6 +1704,7 @@ impl BrowserWindow {
                 }
             }
             Command::Find => self.open_find(window, cx),
+            Command::FindTab => self.open_tab_search(window, cx),
             Command::FindNext | Command::FindPrevious => {
                 if self.find.is_some() {
                     let forward = command == Command::FindNext;
@@ -1753,6 +1806,9 @@ impl BrowserWindow {
                 | Choice::DownloadLimit
                 | Choice::DownloadPace(_)
                 | Choice::ClearDownloads
+                | Choice::Guide(
+                    guide::GuideStep::Done | guide::GuideStep::Back | guide::GuideStep::Again
+                )
                 | Choice::Run(Command::ZoomIn | Command::ZoomOut | Command::ZoomReset)
         );
         // Closing the list forgets the logins in it, unless one was chosen.
@@ -1762,6 +1818,7 @@ impl BrowserWindow {
             self.hide_popup(cx);
         }
         self.keep_logins(logins);
+        self.end_tab_search(window, cx);
         match choice {
             Choice::Open(url) => self.open(url, window, cx),
             Choice::SwitchTo(id) => {
@@ -1814,6 +1871,9 @@ impl BrowserWindow {
             Choice::DeleteLogins => self.delete_logins(window, cx),
             Choice::BlockHere(on) => self.switch_blocking_here(on, cx),
             Choice::Care(tab, sleep) => self.answer_care(tab, sleep, window, cx),
+            Choice::Steer(step) => self.steer_step(step, window, cx),
+            Choice::Guide(step) => self.guide_step(step, window, cx),
+            Choice::News(step) => self.news_step(step, window, cx),
             Choice::CompanionSettings => {
                 self.run(Command::Settings, window, cx);
                 self.show_section(settings::Section::Companion, window, cx);
@@ -1971,7 +2031,7 @@ impl BrowserWindow {
     /// Whether the path of a file is typed where an address belongs. Then dash says so once more,
     /// and nothing else happens.
     fn refuse_path(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let is_path = |field: &Entity<TextInput>| address::is_on_this_pc(field.read(cx).text());
+        let is_path = |field: &Entity<TextInput>| address::refusal(field.read(cx).text()).is_some();
         if self.address_focused(window, cx) && is_path(&self.address) {
             self.address_edited(window, cx);
         } else if self.search_focused(window, cx) && is_path(&self.search) {
@@ -2029,7 +2089,10 @@ impl BrowserWindow {
 
     /// Escape: closes the innermost thing that is open.
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.popup.is_at(Anchor::Address) {
+        if self.tab_search.open {
+            self.end_tab_search(window, cx);
+            self.focus_page(window, cx);
+        } else if self.popup.is_at(Anchor::Address) {
             // The suggestions and what was typed go together, and the address is back.
             self.hide_popup(cx);
             self.show_page_address(window, cx);
@@ -2059,21 +2122,49 @@ impl BrowserWindow {
         if self.tabs.active().page != Page::Loaded {
             return;
         }
-        let new = self.find.is_none();
+        self.end_tab_search(window, cx);
         self.find.get_or_insert_default();
         self.take_focus(window, cx);
         window.focus(&self.find_input.focus_handle(cx), cx);
         self.find_input
             .update(cx, |input, cx| input.select_everything(window, cx));
         self.place_page(window, cx);
-        if new {
-            // The last search again, as other browsers do.
-            self.find_edited(cx);
+        let before = self.find_input.read(cx).text().to_owned();
+        self.find_asks = Some((self.tabs.active().id, before));
+        self.command_active(ViewCommand::ReadWords);
+    }
+
+    /// The words that were selected when the user began to search. Without any, the last search
+    /// again, as other browsers do.
+    fn find_words(
+        &mut self,
+        tab: TabId,
+        words: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((asked, before)) = self.find_asks.take() else {
+            return;
+        };
+        // Typing is faster than the page.
+        let untouched = self.find_input.read(cx).text() == before;
+        if asked != tab || self.tabs.active().id != tab || self.find.is_none() || !untouched {
+            return;
         }
+        let is_selected = words.is_some();
+        if let Some(words) = words {
+            self.find_input.update(cx, |input, cx| {
+                input.set_text(&words, window, cx);
+                input.select_everything(window, cx);
+            });
+        }
+        self.find_edited(cx);
+        self.find_selected = is_selected;
     }
 
     fn find_edited(&mut self, cx: &mut Context<Self>) {
         let term = self.find_input.read(cx).text().to_owned();
+        self.find_selected = false;
         self.find_waiting = (!term.is_empty()).then(Instant::now);
         if term.is_empty() {
             self.find = Some(FindResult::default());

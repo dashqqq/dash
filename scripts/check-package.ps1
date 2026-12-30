@@ -2,13 +2,17 @@
 # its own, and the setup on a desktop that nobody sees, in throwaway folders. Nothing is pressed
 # in it, so it installs nothing.
 # With -ForTests, a dash that trusts the test key for updates is accepted.
+# It counts its checks. One that could not run is a failure, not a pass.
 param([string]$Out = 'target\package', [string]$Dash = '', [switch]$ForTests)
 $ErrorActionPreference = 'Stop'
+$Dash0 = $Dash
 $package = Join-Path (Split-Path $PSScriptRoot) $Out
 $work = Join-Path ([IO.Path]::GetTempPath()) "dash-package-$PID"
 New-Item -ItemType Directory $work | Out-Null
 $failed = 0
+$done = 0
 function Test-That([string]$name, [bool]$good) {
+    $script:done++
     if ($good) { "ok   $name" } else { "FAIL $name"; $script:failed++ }
 }
 
@@ -117,7 +121,8 @@ function Test-Loaded([string]$name, $process, [string]$folder) {
 }
 
 try {
-    foreach ($line in Get-Content (Join-Path $package 'SHA256SUMS.txt')) {
+    $sums = @(Get-Content (Join-Path $package 'SHA256SUMS.txt'))
+    foreach ($line in $sums) {
         $hash, $name = $line -split '  '
         $real = (Get-FileHash (Join-Path $package $name) -Algorithm SHA256).Hash.ToLower()
         Test-That "hash of $name" ($hash -eq $real)
@@ -141,9 +146,14 @@ try {
     $hasKey = $words -match '(?m)^[0-9a-f]{128}\r?$'
     if ($ForTests) { "note it trusts the test key: $hasTestKey. Not for other people" }
     else { Test-That 'it trusts only the real keys for updates (docs/UPDATES.md)' ($hasKey -and -not $hasTestKey) }
-    # The setup carries the uninstaller packed. This is the one that was put into it.
-    $remover = Join-Path (Split-Path $PSScriptRoot) 'target\setup-build\release\dash-uninstall.exe'
-    if ((Test-Path $remover) -and -not $ForTests) { $programs += $remover }
+    # The setup carries the uninstaller packed. This is the one that `package.ps1` put into it.
+    if ($ForTests) { 'note the uninstaller is not looked at, because it is one for tests' }
+    else {
+        $remover = Join-Path $package 'for-check\dash-uninstall.exe'
+        if (-not (Test-Path $remover)) { $remover = Join-Path (Split-Path $PSScriptRoot) 'target\setup-build\release\dash-uninstall.exe' }
+        if (Test-Path $remover) { $programs += $remover }
+        else { "     there is no dash-uninstall.exe in $Out\for-check or in target\setup-build\release" }
+    }
     foreach ($program in $programs) {
         $name = Split-Path $program -Leaf
         $read = [Dash.Program]::Read($program)
@@ -163,7 +173,8 @@ try {
 
     # Neither the name of the user nor the folders of this PC.
     $private = @($env:USERNAME, $env:USERPROFILE, (Split-Path $PSScriptRoot)) | ForEach-Object { $_; $_ -replace '\\', '/' } | Sort-Object -Unique
-    foreach ($file in @(Get-ChildItem $folder -File) + (Get-Item (Join-Path $package '*-setup.exe'))) {
+    $given = @(Get-ChildItem $folder -File) + (Get-Item (Join-Path $package '*-setup.exe'))
+    foreach ($file in $given) {
         $bytes = [IO.File]::ReadAllBytes($file.FullName)
         $one = [Text.Encoding]::GetEncoding(28591).GetString($bytes)
         if ($file.Name -like '*setup.exe' -or $file.Name -like '*uninstall.exe') { Test-That "$($file.Name) is not one for tests" ($one.IndexOf('dash-tests') -lt 0) }
@@ -186,7 +197,11 @@ try {
     if (-not $process.HasExited) {
         Start-Sleep 4
         Test-Loaded 'dash.exe' $process $folder
-        $process.StandardInput.WriteLine('quit')
+        # On a console with UTF-8, .NET has already sent an invisible mark. The empty line ends it,
+        # so that "quit" stands alone.
+        $quit = [Text.Encoding]::ASCII.GetBytes("`nquit`n")
+        $process.StandardInput.BaseStream.Write($quit, 0, $quit.Length)
+        $process.StandardInput.BaseStream.Flush()
     }
     Test-That 'it closes by itself' ($process.WaitForExit(20000) -and $process.ExitCode -eq 0)
     if (-not $process.HasExited) { $process.Kill() }
@@ -215,5 +230,9 @@ try {
     Start-Sleep 2
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 }
-if ($failed) { throw "$failed checks failed" }
-'all checks passed'
+# The files, what the zip holds, two texts, which dash.exe, the key, four of each program, the names
+# in each file, that the setup is not for tests, three of dash.exe and two of the setup.
+$planned = $sums.Count + 3 + [int][bool]$Dash0 + [int](-not $ForTests) + 4 * (3 - [int][bool]$ForTests) + $given.Count + 1 + 3 + 2
+if ($done -ne $planned) { throw "$done of $planned checks ran, and $failed of them failed. What did not run is not passed" }
+if ($failed) { throw "$failed of $planned checks failed" }
+"all $planned checks passed"

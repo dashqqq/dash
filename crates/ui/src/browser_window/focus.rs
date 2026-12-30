@@ -202,7 +202,8 @@ impl BrowserWindow {
 
     /// The first row is marked if the menu was opened with the keyboard.
     pub(super) fn first_row(window: &Window, anchor: Anchor) -> bool {
-        window.last_input_was_keyboard() && !matches!(anchor, Anchor::Address | Anchor::Search)
+        window.last_input_was_keyboard()
+            && !matches!(anchor, Anchor::Address | Anchor::Search | Anchor::Tabs)
     }
 
     fn field_in_use(&self, window: &Window, cx: &Context<Self>) -> Option<Entity<TextInput>> {
@@ -210,6 +211,7 @@ impl BrowserWindow {
             &self.address,
             &self.search,
             &self.find_input,
+            &self.tab_search.field,
             &self.library.search,
             &self.library.title,
             &self.library.url,
@@ -229,6 +231,7 @@ impl BrowserWindow {
             &self.address,
             &self.search,
             &self.find_input,
+            &self.tab_search.field,
             &self.library.search,
         ]
         .into_iter()

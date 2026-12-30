@@ -47,7 +47,7 @@ pub(super) struct Blocker {
 enum State {
     Off,
     /// How much of the file is there, from 0 to 1.
-    Fetching(f32),
+    Fetching(Option<f32>),
     /// The engine has not confirmed the last choice yet.
     Working,
     On,
@@ -97,7 +97,9 @@ impl Blocker {
         match self.state {
             State::Off if self.files.there => "Off".into(),
             State::Off => "Not installed".into(),
-            State::Fetching(part) => format!("Downloading… {:.0} %", part * 100.),
+            // The server has not answered yet, or did not say how much it is.
+            State::Fetching(None) => "Downloading…".into(),
+            State::Fetching(Some(part)) => format!("Downloading… {:.0} %", part * 100.),
             State::Working if self.on => "Turning on…".into(),
             State::Working => "Turning off…".into(),
             State::On => match self.sites.len() {
@@ -110,8 +112,12 @@ impl Blocker {
         }
     }
 
-    /// The download that runs.
-    pub fn fetching(&self) -> Option<f32> {
+    pub fn is_fetching(&self) -> bool {
+        matches!(self.state, State::Fetching(_))
+    }
+
+    /// How much of the download that runs is there. Nothing until that is known.
+    pub fn fetching(&self) -> Option<Option<f32>> {
         match self.state {
             State::Fetching(part) => Some(part),
             _ => None,
@@ -273,7 +279,7 @@ impl BrowserWindow {
 
     /// The answer in the first steps. The user may come back and change it.
     pub(super) fn answer_ads(&mut self, cx: &mut Context<Self>) {
-        let on = self.blocker.on || self.blocker.fetching().is_some();
+        let on = self.blocker.on || self.blocker.is_fetching();
         self.choices.ads_answered = self.choices.ads || on;
         match (self.choices.ads, on) {
             (true, false) => self.want_blocking(cx),
@@ -288,10 +294,10 @@ impl BrowserWindow {
     /// Only after a click: downloads the release from `url`, unpacks it and turns blocking
     /// on.
     pub(super) fn fetch_blocker(&mut self, url: String, cx: &mut Context<Self>) {
-        if self.private || self.blocker.fetching().is_some() {
+        if self.private || self.blocker.is_fetching() {
             return;
         }
-        self.blocker.state = State::Fetching(0.);
+        self.blocker.state = State::Fetching(None);
         let stop = Arc::new(AtomicBool::new(false));
         self.blocker.stop = stop.clone();
         let files = self.blocker.files.clone();
@@ -312,8 +318,8 @@ impl BrowserWindow {
             while let Some(part) = parts.next().await {
                 until_free(main, cx).await;
                 let _ = this.update(cx, |this, cx| {
-                    if this.blocker.fetching().is_some() {
-                        this.blocker.state = State::Fetching(part);
+                    if this.blocker.is_fetching() {
+                        this.blocker.state = State::Fetching(Some(part));
                         cx.notify();
                     }
                 });

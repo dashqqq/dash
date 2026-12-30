@@ -19,6 +19,8 @@ use update::{Version, keys};
 use super::{
     BrowserWindow, Notice,
     library::Screen,
+    news::{self, Greeting, NewsStep},
+    popup::Anchor,
     settings::{Section, section, warning_line},
 };
 use crate::{
@@ -44,6 +46,9 @@ const DAY: u64 = 24 * 60 * 60;
 const QUIET: u64 = 3 * DAY;
 /// The start belongs to the user's pages.
 const AFTER_START: Duration = Duration::from_secs(60);
+
+/// Nobody types or moves the mouse for so long.
+const RESTS: Duration = Duration::from_secs(3);
 
 const LOOKS: &str = "Look for new versions";
 const PRIVATE: &str = "Close your private windows first. Their tabs could not come back.";
@@ -88,6 +93,8 @@ pub(super) struct Updates {
     /// The first steps were on the screen, and say that dash looks for new versions.
     was_welcomed: bool,
     ran: Option<String>,
+    /// What's new is on the screen now, or was, and will not come by itself again.
+    greets: bool,
     stop: Arc<AtomicBool>,
     after_start: Duration,
     /// The window closes so that the setup can go on.
@@ -108,6 +115,7 @@ impl Updates {
             tells: false,
             was_welcomed: false,
             ran: settings.get(RAN).cloned(),
+            greets: false,
             stop: Arc::default(),
             after_start: if test { Duration::ZERO } else { AFTER_START },
             installs: false,
@@ -137,11 +145,21 @@ impl BrowserWindow {
     }
 
     /// With every tick of the window.
-    pub(super) fn tick_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(source) = &self.updates.source else {
+    pub(super) fn tick_updates(
+        &mut self,
+        left_alone: Duration,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(source) = self.updates.source.clone() else {
             return;
         };
         let disturbs = self.would_disturb();
+        if self.popup.is_at(Anchor::News) && disturbs {
+            self.hide_popup(cx);
+            // It was cut short, so it comes again if it was not there for a whole tick.
+            self.updates.greets = false;
+        }
         if let Some(Notice::Update(_)) = &self.notice {
             if disturbs {
                 self.notice = None;
@@ -156,13 +174,34 @@ impl BrowserWindow {
             }
             if self.updates.was_welcomed {
                 self.version_is_known();
-            } else if !disturbs {
-                self.show_update(About::Updated, window, cx);
+                return;
+            }
+            let shown = self.settings.get(news::SHOWN).map(String::as_str);
+            match news::greeting(self.updates.ran.as_deref(), shown, &OWN) {
+                Greeting::Introduction if !disturbs => {
+                    self.show_update(About::Updated, window, cx);
+                }
+                Greeting::News => {
+                    // It was there for as long as one tick, so it was really seen.
+                    if self.updates.greets {
+                        self.version_is_known();
+                        return;
+                    }
+                    let waits = disturbs
+                        || left_alone < RESTS
+                        || !self.is_focused(window)
+                        || self.find.is_some()
+                        || self.tab_search.open;
+                    self.updates.greets = !waits && self.greet_with_news(window, cx);
+                }
+                Greeting::Nothing => self.version_is_known(),
+                Greeting::Introduction => {}
             }
             return;
         }
         if self.updates.tells {
-            if !disturbs {
+            // What this version has brought may still be on the screen: one thing at a time.
+            if !disturbs && !self.popup.is_shown() {
                 self.show_update(About::News, window, cx);
             }
             return;
@@ -174,7 +213,6 @@ impl BrowserWindow {
             && !self.pc.is_playing()
             && is_over(now, self.settings.get(LOOKED), DAY);
         if due {
-            let source = source.clone();
             self.look_for_update(source, false, cx);
         }
     }
@@ -196,6 +234,14 @@ impl BrowserWindow {
     fn version_is_known(&mut self) {
         self.updates.ran = Some(env!("CARGO_PKG_VERSION").into());
         self.save_setting(RAN, env!("CARGO_PKG_VERSION"));
+        // Not lower than what was seen before an older version came back.
+        let shown = self.settings.get(news::SHOWN);
+        if shown
+            .and_then(|it| Version::parse(it))
+            .is_none_or(|it| it < *OWN)
+        {
+            self.save_setting(news::SHOWN, env!("CARGO_PKG_VERSION"));
+        }
     }
 
     fn show_update(&mut self, about: About, window: &mut Window, cx: &mut Context<Self>) {
@@ -279,6 +325,11 @@ impl BrowserWindow {
             return;
         }
         if !self.updates.installed {
+            // The rest is done there, by hand. The bar need not wait for that.
+            self.update_later();
+            if matches!(self.notice, Some(Notice::Update(About::News))) {
+                self.notice = None;
+            }
             self.open_tab(source.page, false, window, cx);
             return;
         }
@@ -466,7 +517,12 @@ impl BrowserWindow {
                 .on_click(Self::on_click(cx, |this, _, _| this.stop_update()));
             return Some(
                 section
-                    .child(super::moving::working(&words, Some(part), theme, window))
+                    .child(super::moving::working(
+                        &words,
+                        (part > 0.).then_some(part),
+                        theme,
+                        window,
+                    ))
                     .child(gpui::div().flex().child(stop)),
             );
         }
@@ -513,6 +569,12 @@ impl BrowserWindow {
             section
                 .child(
                     self.row(format!("dash {}", *OWN), words, theme, cx)
+                        .child(
+                            text_button("news", "What's new", theme)
+                                .on_click(Self::on_click(cx, |this, window, cx| {
+                                    this.news_step(NewsStep::Show, window, cx)
+                                })),
+                        )
                         .child(button),
                 )
                 .children(trouble.map(|it| warning_line(it, theme)))

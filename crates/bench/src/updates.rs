@@ -19,6 +19,7 @@ use update::{News, Version, hash, hex, keys, notes::Place, sign};
 use crate::{
     Profile,
     choices::Test,
+    hand::Hand,
     leave::{Checks, print},
 };
 
@@ -597,6 +598,13 @@ fn portable(port: u16) -> Result<Checks> {
     }
     let page = page.replace(&home.fake.port.to_string(), "PORT");
     checks.push(("its page", page, "at http://127.0.0.1:PORT/page"));
+    test.log.quiet(&test.dash, 2500);
+    let bar = says(&mut test)?;
+    checks.push((
+        "the notice has gone",
+        yes(!bar.contains("is here |")),
+        "yes",
+    ));
     checks.push((
         "nothing is fetched",
         home.fake.asked("setup").to_string(),
@@ -684,6 +692,130 @@ fn told(port: u16) -> Result<Checks> {
     Ok(checks)
 }
 
+/// What an update has brought: once, when nobody is busy, and without the keyboard.
+fn news(port: u16) -> Result<Checks> {
+    const TITLE: &str = "What's new in dash";
+    let mut checks = Checks::new();
+    let shows = |test: &Test| -> Result<bool> {
+        Ok(Hand::new(test.dash.running.id())?.look(TITLE)?.is_some())
+    };
+    let waits_for = |test: &mut Test, wanted: bool| -> Result<bool> {
+        for _ in 0..40 {
+            test.log.quiet(&test.dash, 400);
+            if shows(test)? == wanted {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+
+    // A film or a game comes first. Then the PC goes off before anything was shown.
+    let home = Home::new(port, true)?;
+    home.set("ran-version", Some("0.1.0-beta.2"))?;
+    home.set("news-shown", None)?;
+    let mut test = home.start(port, &["article"])?;
+    test.run(&["fullscreen"])?;
+    test.log.quiet(&test.dash, 9000);
+    checks.push(("waits for fullscreen", yes(shows(&test)?), "no"));
+    test.run(&["test-game game.exe", "fullscreen"])?;
+    test.log.quiet(&test.dash, 9000);
+    checks.push(("waits for a game", yes(shows(&test)?), "no"));
+    test.dash.running.child.kill()?;
+    test.dash.running.child.wait()?;
+    home.keep(test);
+
+    let mut test = home.start(port, &["article"])?;
+    test.run(&["focus-page"])?;
+    let came = waits_for(&mut test, true)?;
+    checks.push(("comes after the next start", yes(came), "yes"));
+    checks.push((
+        "the page keeps the keyboard",
+        test.is("focus")?,
+        "focus page",
+    ));
+    let mut hand = Hand::new(test.dash.running.id())?;
+    save_picture(&hand, "news")?;
+    a_while(&mut test);
+    let bar = says(&mut test)?;
+    checks.push(("no second notice", yes(bar.contains("bar nothing")), "yes"));
+    for (name, picture) in [
+        ("row:Try a sample", "news-sample"),
+        ("row:Next step", ""),
+        ("row:Next step", ""),
+        ("row:Next step", "news-sample-end"),
+        ("row:Back", ""),
+        ("row:All changes", "news-all"),
+        ("row:Back", ""),
+        ("row:Set up shortcuts", "news-shortcuts"),
+    ] {
+        hand.press(name)?;
+        test.log.quiet(&test.dash, 600);
+        if !picture.is_empty() {
+            save_picture(&hand, picture)?;
+        }
+    }
+    checks.push(("a sample is no guide", test.is("guide")?, "guide none"));
+    test.tell("steering")?;
+    let steering = test.wait("steering ")?;
+    checks.push(("no key is taken", yes(steering.contains("Off")), "yes"));
+    test.end(&home.all.0)?;
+    let mut test = home.start(port, &["article"])?;
+    test.log.quiet(&test.dash, 9000);
+    checks.push(("only once", yes(shows(&test)?), "no"));
+    // But whenever it is asked for.
+    let mut hand = Hand::new(test.dash.running.id())?;
+    hand.press("button:Menu")?;
+    test.log.quiet(&test.dash, 600);
+    hand.press("row:What's new")?;
+    checks.push(("from the menu", yes(waits_for(&mut test, true)?), "yes"));
+    hand.press("row:Done")?;
+    checks.push(("and closed", yes(waits_for(&mut test, false)?), "yes"));
+    test.end(&home.all.0)?;
+
+    // An older one that came back has no news, and neither has the same one after it.
+    for (what, ran, shown) in [
+        ("after an older one came back", "9.9.9", None),
+        ("the same again", env!("CARGO_PKG_VERSION"), None),
+        (
+            "up again after going back",
+            "0.1.0-beta.2",
+            Some(env!("CARGO_PKG_VERSION")),
+        ),
+    ] {
+        home.set("ran-version", Some(ran))?;
+        home.set("news-shown", shown)?;
+        let mut test = home.start(port, &["article"])?;
+        test.log.quiet(&test.dash, 9000);
+        checks.push((what, yes(shows(&test)?), "no"));
+        test.end(&home.all.0)?;
+    }
+
+    // Nobody there to hold anything.
+    home.set("ran-version", Some("0.1.0-beta.1"))?;
+    home.set("news-shown", None)?;
+    home.set("cat", Some("off"))?;
+    let mut test = home.start(port, &["article"])?;
+    checks.push((
+        "two versions later",
+        yes(waits_for(&mut test, true)?),
+        "yes",
+    ));
+    let hand = Hand::new(test.dash.running.id())?;
+    let plain = hand.look("Carry a guide")?.is_some();
+    checks.push(("without a companion", yes(plain), "yes"));
+    save_picture(&hand, "news-alone")?;
+    test.end(&home.all.0)?;
+    Ok(checks)
+}
+
+fn save_picture(hand: &Hand, name: &str) -> Result<()> {
+    if let Some(folder) = std::env::var_os("DASH_TEST_PICTURES") {
+        let (wide, dots) = hand.whole_picture()?;
+        crate::pictures::save(&Path::new(&folder).join(format!("{name}.bmp")), wide, &dots)?;
+    }
+    Ok(())
+}
+
 impl Home {
     /// The data of a dash that was cut off stays for the next one.
     fn keep(&self, test: Test) {
@@ -704,12 +836,13 @@ impl Home {
 pub fn run(port: u16) -> Result<()> {
     ensure!(Path::new(&std::env::current_exe()?).is_file(), "no program");
     type Part = (&'static str, fn(u16) -> Result<Checks>);
-    let parts: [Part; 6] = [
+    let parts: [Part; 7] = [
         ("good", good),
         ("lies", lies),
         ("cut", cut),
         ("portable", portable),
         ("told", told),
+        ("news", news),
         ("github", github),
     ];
     let wanted = std::env::var("DASH_TEST_PARTS").unwrap_or_default();

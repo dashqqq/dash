@@ -398,7 +398,10 @@ impl BrowserWindow {
             }
             Span::Site(name) => self.tabs.forget_history(|other| site_of(other) == *name),
             // Tabs do not know when they visited what.
-            Span::Since(_) | Span::Everything => self.tabs.forget_history(|_| true),
+            Span::Since(_) | Span::Everything => {
+                self.forget_guide(cx);
+                self.tabs.forget_history(|_| true);
+            }
         }
         // It has the history from before an update.
         self.drop_safe_copy(cx);

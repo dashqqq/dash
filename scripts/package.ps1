@@ -115,6 +115,9 @@ $archive.Dispose()
 $payload = Join-Path $out 'payload'
 Copy-Item $files $payload -Recurse
 Copy-Item (Join-Path $built 'dash-uninstall.exe') $payload
+# For `check-package.ps1`, which can't take it out of the setup again. It is not given to anyone.
+[void](New-Item -ItemType Directory -Force (Join-Path $out 'for-check'))
+Copy-Item (Join-Path $built 'dash-uninstall.exe') (Join-Path $out 'for-check')
 $env:DASH_PAYLOAD = $payload
 Invoke-Cargo build --release --locked -p setup --bin dash-setup
 $env:DASH_PAYLOAD = $null

@@ -1,4 +1,4 @@
-//! Five messages of Windows that GPUI leaves to Windows, and dash must not.
+//! Six messages of Windows that GPUI leaves to Windows, and dash must not.
 //!
 //! **A lone Alt key** opens the menu of a window. dash has none to show, but Windows
 //! would wait for a choice all the same. If a page has the keyboard, its whole engine
@@ -13,9 +13,12 @@
 //! **The keyboard goes to the page**: the engine does not say so if it thinks that it had the
 //! keyboard already, as after a search in the page.
 //!
+//! **The two keys for a video** arrive here also while another program is in front, because
+//! dash asked Windows for them.
+//!
 //! **The buttons at the side of a mouse**, anywhere on dash and also where it can be dragged.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use engine::HostWindow;
 use futures::channel::mpsc::UnboundedSender;
@@ -30,12 +33,13 @@ use windows::{
             Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy},
         },
         UI::{
+            Input::KeyboardAndMouse::{MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey},
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
                 ENDSESSION_CRITICAL, ENDSESSION_LOGOFF, IsChild, SC_KEYMENU, SMTO_NORMAL,
-                SendMessageTimeoutW, SendMessageW, WM_KILLFOCUS, WM_NCDESTROY, WM_NCXBUTTONUP,
-                WM_QUERYENDSESSION, WM_SYSCOMMAND, WM_WTSSESSION_CHANGE, WM_XBUTTONUP,
-                WTS_SESSION_LOCK, XBUTTON2,
+                SendMessageTimeoutW, SendMessageW, WM_HOTKEY, WM_KILLFOCUS, WM_NCDESTROY,
+                WM_NCXBUTTONUP, WM_QUERYENDSESSION, WM_SYSCOMMAND, WM_WTSSESSION_CHANGE,
+                WM_XBUTTONUP, WTS_SESSION_LOCK, XBUTTON2,
             },
         },
     },
@@ -53,6 +57,10 @@ pub enum Told {
     PageHasKeyboard(HostWindow),
     /// A button at the side of the mouse was let go: the one for forward, or the one for back.
     SideButton(HostWindow, bool),
+    /// The first or the second of the keys that this window asked for.
+    VideoKey(HostWindow, u32, usize),
+    /// Whether Windows gives the keys to this window, or which one it cannot have.
+    VideoKeys(HostWindow, u32, Option<u32>),
     /// The PC is locked. Every window hears it.
     Locked,
 }
@@ -140,6 +148,52 @@ pub fn tap_alt(window: HostWindow) -> bool {
     answer.0 != 0
 }
 
+thread_local! {
+    /// The window that has the two keys now, and which time that is.
+    static KEYS: Cell<Option<(HostWindow, u32)>> = const { Cell::new(None) };
+}
+
+/// The numbers that these keys have in their window. The turn is in them, so that a press that
+/// was on its way when they were given back does nothing later.
+fn key_id(turn: u32, which: usize) -> i32 {
+    (0x100 + (turn % 0x1000) * 2) as i32 + which as i32
+}
+
+/// Asks Windows for two keys, or gives them back. Both or none. Only this message comes of it:
+/// nothing else that is typed can be seen. They also end with the window or with dash.
+pub fn video_keys(window: HostWindow, turn: u32, keys: Option<[u32; 2]>) {
+    let release = |window: HostWindow, turn| {
+        for which in 0..2 {
+            // SAFETY: Fails cleanly if the window or the key is gone.
+            let _ = unsafe { UnregisterHotKey(Some(HWND(window.0 as _)), key_id(turn, which)) };
+        }
+    };
+    if let Some((window, turn)) = KEYS.take() {
+        release(window, turn);
+    }
+    let Some(keys) = keys else {
+        return;
+    };
+    for (which, key) in keys.into_iter().enumerate() {
+        // SAFETY: A window of this thread. Windows says no if another program has the key.
+        let given = unsafe {
+            RegisterHotKey(
+                Some(HWND(window.0 as _)),
+                key_id(turn, which),
+                MOD_NOREPEAT,
+                key,
+            )
+        };
+        if given.is_err() {
+            release(window, turn);
+            tell(Told::VideoKeys(window, turn, Some(key)));
+            return;
+        }
+    }
+    KEYS.set(Some((window, turn)));
+    tell(Told::VideoKeys(window, turn, None));
+}
+
 unsafe extern "system" fn procedure(
     window: HWND,
     message: u32,
@@ -170,6 +224,15 @@ unsafe extern "system" fn procedure(
         WM_XBUTTONUP | WM_NCXBUTTONUP => {
             let forward = (wparam.0 >> 16) as u16 == XBUTTON2;
             tell(Told::SideButton(HostWindow(window.0 as _), forward));
+        }
+        WM_HOTKEY => {
+            if let Some((host, turn)) = KEYS.get()
+                && host.0 == window.0 as isize
+                && let Some(which) = (0..2).find(|&it| key_id(turn, it) as usize == wparam.0)
+            {
+                tell(Told::VideoKey(host, turn, which));
+                return LRESULT(0);
+            }
         }
         WM_WTSSESSION_CHANGE if wparam.0 == WTS_SESSION_LOCK as usize => {
             tell(Told::Locked);

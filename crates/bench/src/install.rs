@@ -200,7 +200,11 @@ pub struct Setup {
 
 impl Setup {
     pub fn open(place: &Place, program: &Path) -> Result<Self> {
-        let program = Running(place.command(program).spawn()?);
+        Self::with(&mut place.command(program))
+    }
+
+    pub fn with(command: &mut Command) -> Result<Self> {
+        let program = Running(command.spawn()?);
         let end = Instant::now() + Duration::from_secs(20);
         while windows_of(&[program.0.id()]).is_empty() {
             ensure!(Instant::now() < end, "there is no window");

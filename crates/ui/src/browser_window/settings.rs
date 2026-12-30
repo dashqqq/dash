@@ -493,6 +493,7 @@ impl BrowserWindow {
     pub(super) fn send_preferences(&self) {
         let preferences = self.choices.preferences();
         self.send(Action::Engine(EngineCommand::Prefer(preferences)));
+        self.tell_helper();
     }
 
     /// Settings must not show anything that is not so.
@@ -820,6 +821,7 @@ impl BrowserWindow {
         if !self.choices.deleting.contains(&data) {
             self.choices.deleting.push(data);
         }
+        self.guide = None;
         self.save_deleting();
         self.choices.deleted = Some(format!("Deleting: {}…", what(data)).into());
         self.send(Action::Engine(EngineCommand::Clear(data, Some(self.host))));
@@ -2109,7 +2111,7 @@ impl BrowserWindow {
                 section
                     .child(super::moving::working(
                         "Downloading uBlock Origin Lite…",
-                        Some(part),
+                        part,
                         theme,
                         window,
                     ))

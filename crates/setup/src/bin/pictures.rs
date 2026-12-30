@@ -92,6 +92,7 @@ fn views() -> Vec<(&'static str, String, View)> {
     installer.is_open = false;
     installer.wishes = Wishes {
         folder: programs.clone(),
+        from: None,
         data: None,
         start_menu: true,
         desktop: false,
@@ -154,6 +155,21 @@ fn views() -> Vec<(&'static str, String, View)> {
         installer.step = step;
         add(name, &installer);
     }
+    installer.moves = true;
+    for (name, step) in [
+        ("13-move", Step::Start),
+        ("13b-where", Step::Options(None)),
+        ("13c-same", Step::Options(Some(Trouble::Same))),
+        ("13d-moving", Step::Working(Phase::Installing, 620)),
+        (
+            "13e-not-empty",
+            Step::Failed(Trouble::Taken(r"D:\Tools\Browsers\dash".into())),
+        ),
+    ] {
+        installer.step = step;
+        add(name, &installer);
+    }
+    installer.moves = false;
     installer.step = Step::Start;
     installer.is_open = true;
     add("05c-update-open", &installer);

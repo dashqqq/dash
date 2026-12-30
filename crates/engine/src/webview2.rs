@@ -5,6 +5,7 @@
 //! 2. `Inner` is never borrowed while a WebView2 method runs, because WebView2
 //!    may deliver a callback during the call.
 
+mod again;
 mod agent;
 mod blocking;
 mod capture;
@@ -71,6 +72,8 @@ use crate::{
     ViewCommand, ViewId, ViewRect, may_open, programs,
 };
 
+/// The profile that private windows belong to. Nothing is ever saved in it.
+const PRIVATE_PROFILE: PCWSTR = windows::core::w!("Private");
 /// How long after Ctrl was last used a link click still counts as Ctrl+click.
 const CTRL_CLICK_GRACE: Duration = Duration::from_millis(500);
 
@@ -84,6 +87,8 @@ struct Shared {
     inner: RefCell<Inner>,
     /// When the graphics process failed last.
     graphics_failed: Rc<Cell<Option<Instant>>>,
+    /// See `EngineCommand::Helper`.
+    helper: Rc<RefCell<Option<String>>>,
 }
 
 /// Reports of a failure that come so soon after another one are about the same one.
@@ -313,6 +318,7 @@ impl WebView2Engine {
                 events,
                 inner: RefCell::default(),
                 graphics_failed: Rc::default(),
+                helper: Rc::default(),
             }),
         }
     }
@@ -445,6 +451,7 @@ impl Shared {
             EngineCommand::ShowCertificateWarning(host) => {
                 shared.inner.borrow_mut().warned.insert(host);
             }
+            EngineCommand::Helper(name) => *shared.helper.borrow_mut() = name,
             EngineCommand::Guard(guard) => shared.set_guard(guard),
             EngineCommand::AllowLocal(site) => {
                 shared.inner.borrow_mut().guard.allow(site);
@@ -758,6 +765,9 @@ impl Shared {
         unsafe {
             let environment = environment.cast::<ICoreWebView2Environment10>()?;
             let options = environment.CreateCoreWebView2ControllerOptions()?;
+            // The engine's own list of downloads in a private window also has those of the profile
+            // that it belongs to. This one is always empty.
+            options.SetProfileName(PRIVATE_PROFILE)?;
             options.SetIsInPrivateModeEnabled(true)?;
             environment.CreateCoreWebView2ControllerWithOptions(host, &options, &handler)
         }
@@ -1143,7 +1153,7 @@ impl Shared {
             _ => None,
         };
         if let Some(environment) = environment {
-            menu::extend(id, core, &environment, view)?;
+            menu::extend(id, core, &environment, view, &self.helper)?;
         }
         self.subscribe_for_sleep(id, view)?;
         self.subscribe_for_saving(id, view)?;
@@ -1389,6 +1399,10 @@ impl Shared {
             // SAFETY: `read_string` passes a valid out pointer.
             let json = read_string(|out| unsafe { args.ParameterObjectAsJson(out) })?;
             let json: Value = serde_json::from_str(&json).unwrap_or_default();
+            if let Some(told) = again::called(&json) {
+                let _ = events.unbounded_send(EngineEvent::AgainTold(id, told));
+                return Ok(());
+            }
             let event = match glow::called(&json, &world) {
                 Some(glow::Report::Watched(plays)) => EngineEvent::VideoChanged(id, plays),
                 Some(glow::Report::Film) => EngineEvent::VideoBegan(id),
@@ -2092,6 +2106,20 @@ impl Shared {
                     });
                     Ok(())
                 }
+                ViewCommand::Again(what) => {
+                    let events = view.events.clone();
+                    again::command(core, what, move |trouble| {
+                        let _ = events.unbounded_send(EngineEvent::AgainDone(id, what, trouble));
+                    });
+                    Ok(())
+                }
+                ViewCommand::AskAgain => {
+                    let events = view.events.clone();
+                    again::state(core, move |state| {
+                        let _ = events.unbounded_send(EngineEvent::AgainStands(id, state));
+                    });
+                    Ok(())
+                }
                 ViewCommand::ReadColors => {
                     let events = view.events.clone();
                     glow::read(core, &view.glow, move |colors| {
@@ -2103,6 +2131,13 @@ impl Shared {
                     let events = self.events.clone();
                     check::read_page(core, selected, move |tree| {
                         let _ = events.unbounded_send(EngineEvent::PageRead { id, selected, tree });
+                    });
+                    Ok(())
+                }
+                ViewCommand::ReadWords => {
+                    let events = self.events.clone();
+                    check::read_words(core, move |words| {
+                        let _ = events.unbounded_send(EngineEvent::WordsRead(id, words));
                     });
                     Ok(())
                 }
@@ -2483,7 +2518,10 @@ fn command_name(command: &ViewCommand) -> &'static str {
         ViewCommand::PretendOffline(_) => "pretend to be offline",
         ViewCommand::WatchVideo => "watch video",
         ViewCommand::ReadColors => "read colors",
+        ViewCommand::Again(_) => "show again",
+        ViewCommand::AskAgain => "ask about the video",
         ViewCommand::ReadPage { .. } => "read page",
+        ViewCommand::ReadWords => "read the selected words",
         ViewCommand::ReadLinks => "read links",
         ViewCommand::FindFilm => "find a film",
         ViewCommand::Fill(_) => "fill in a login",

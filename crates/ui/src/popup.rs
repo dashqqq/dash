@@ -69,6 +69,11 @@ pub enum Choice {
     /// The heavy tab that the companion sits at: put it to sleep, or leave it.
     Care(TabId, bool),
     CompanionSettings,
+    /// The keys for a video.
+    Steer(crate::VideoStep),
+    /// The steps that the companion holds.
+    Guide(crate::GuideStep),
+    News(crate::NewsStep),
     /// Only closes the menu.
     Nothing,
 }
@@ -468,6 +473,9 @@ impl Render for PopupList {
                     .into_any_element()
             }
             Row::Title(text) => div()
+                .id(index)
+                .role(Role::Heading)
+                .aria_label(text.clone())
                 .h(theme::TITLE_ROW)
                 .px(theme::SPACE_3)
                 .flex()

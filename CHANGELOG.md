@@ -1,6 +1,27 @@
 # Changes
 
-## 0.1.0-beta.2
+## 0.1.0-beta.3 (30 December 2026)
+
+Already have dash? Press "Update now" in dash, or start the new setup. Everything stays.
+
+- **Video shortcuts:** one key shows the last ten seconds again and pauses, another one plays or pauses, also while another program is in front. Menu, Page tools. dash takes the keys only after "Start", and gives them back at "Stop" or when the tab closes. Not for live streams, protected videos and private windows
+- **Give to your companion:** select the steps of a guide, right-click, and your companion holds them, one at a time. They are never saved, and gone when dash closes
+- **Find a tab** by its name or site, with Ctrl+Shift+A. Looking wakes no tab
+- **Ctrl+F** looks for the words that you have selected
+- **What's new** is shown once after an update, and stays in the menu
+- The setup says where dash is, and offers to update or to move it
+
+### Fixed
+
+- **Privacy:** when a private window asked about a file that is not commonly downloaded, the list it showed could name downloads of normal windows
+- After waking a sleeping tab, the first click on the cross or the three dots could do nothing
+- Tabs in the sidebar changed places under the pointer. Now they wait until it rests elsewhere, and a mark shows that the list goes on
+- A download showed 0 % before its size was known
+- A path among other words in the address bar was searched for on the web
+- In the portable dash the notice of a new version stayed after "Open its page"
+- Headings in dash's menus had no name for screen readers
+
+## 0.1.0-beta.2 (29 December 2026)
 
 Already have dash? Just start the new setup. Everything stays.
 

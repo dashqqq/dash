@@ -21,7 +21,9 @@ use crate::{
 /// What to do once. Every line is a command, or one of these:
 /// `wait PREFIX` for what dash says, `rest MS`, `close-this` for the tab in front, and
 /// `close-other` for the newest one. `left DOWN` and `right DOWN` press in the page in front, that
-/// far below its top, `row NAME` in its menu, and `button NAME` in dash. `save FILE` and
+/// far below its top, `row NAME` in its menu, and `button NAME` in dash. `name NAME` presses
+/// anything with that name, `menu-of NAME` with the right button, and `ctrl LETTER` is a key for the
+/// one that has the keyboard. `sees PART` fails when dash does not describe itself so. `save FILE` and
 /// `cancel-save` answer Windows. `start-again ADDRESS` starts dash a second time, and `restarted`
 /// waits for the one that comes after a restart. `#` is the number of the round.
 struct Feature {
@@ -45,6 +47,82 @@ const fn feature(name: &'static str, once: &'static [&'static str]) -> Feature {
 
 /// What changed last comes first.
 const FEATURES: &[Feature] = &[
+    feature(
+        "what is new",
+        &[
+            "button Menu",
+            "rest 60",
+            "name row:What's new",
+            "rest 200",
+            "keys escape",
+            "rest 60",
+        ],
+    ),
+    feature(
+        "find a tab",
+        &[
+            "keys ctrl-shift-a",
+            "rest 120",
+            "sees focus tab search",
+            "keys s",
+            "rest 60",
+            "keys escape",
+            "rest 60",
+        ],
+    ),
+    Feature {
+        before: &[
+            "go HERE/story",
+            "wait loaded",
+            "rest 300",
+            "focus-page",
+            "rest 300",
+        ],
+        ..feature(
+            "the selected words",
+            &[
+                "ctrl F",
+                "rest 200",
+                "sees focus find",
+                "keys escape",
+                "rest 150",
+            ],
+        )
+    },
+    Feature {
+        before: &["go HERE/steps", "wait loaded", "companion cat", "rest 1200"],
+        ..feature(
+            "the paper of the companion",
+            &[
+                "name Four",
+                "rest 100",
+                "menu-of Open the case",
+                "rest 700",
+                "row Give to Bo",
+                "rest 250",
+                "sees guide 1 of 4",
+                "name Done",
+                "rest 120",
+                "name Clear these steps",
+                "rest 120",
+                "sees guide none",
+            ],
+        )
+    },
+    Feature {
+        before: &["companion off", "go HERE/foreign-video", "wait film there"],
+        ..feature(
+            "video shortcuts",
+            &[
+                "again arm 1",
+                "wait again 1 Arm None",
+                "again show 1",
+                "wait again 1 Again ",
+                "again stop 1",
+                "wait again 1 Stop",
+            ],
+        )
+    },
     feature(
         "menus",
         &["menu", "keys escape", "tab-menu 1", "keys escape"],
@@ -443,13 +521,38 @@ fn by_hand(test: &mut Test, hand: &mut Option<Hand>, step: &str, home: &str) -> 
         )?);
         return Ok(true);
     }
+    if verb == "sees" {
+        // On a busy PC it may take a moment. What never comes is a fault, and what comes late is said.
+        let begin = std::time::Instant::now();
+        while test.is(rest)? != rest {
+            let waited = begin.elapsed();
+            ensure!(waited.as_secs() < 3, "it is not \"{rest}\" after 3 s");
+            test.log.quiet(&test.dash, 20);
+        }
+        let waited = begin.elapsed().as_millis();
+        if waited > 60 {
+            println!("    \"{rest}\" came {waited} ms late");
+        }
+        return Ok(true);
+    }
     if verb == "start-again" {
         let address = rest.replace("HERE", &format!("http://127.0.0.1:{}", test.port()));
         let seen = door::start(&Path::new(home).join("data"), &[&address], door::LIMIT)?;
         ensure!(seen == "done", "the second start: {seen}");
         return Ok(true);
     }
-    if !["left", "right", "row", "button", "save", "cancel-save"].contains(&verb) {
+    const VERBS: [&str; 9] = [
+        "left",
+        "right",
+        "row",
+        "button",
+        "name",
+        "menu-of",
+        "ctrl",
+        "save",
+        "cancel-save",
+    ];
+    if !VERBS.contains(&verb) {
         return Ok(false);
     }
     if hand.is_none() {
@@ -470,6 +573,9 @@ fn by_hand(test: &mut Test, hand: &mut Option<Hand>, step: &str, home: &str) -> 
         }
         "row" => hand.press_page_row(rest)?,
         "button" => drop(hand.press(&format!("button:{rest}"))?),
+        "name" => drop(hand.press(rest)?),
+        "menu-of" => drop(hand.press_with(rest, Button::Right)?),
+        "ctrl" => hand.ctrl_key(u16::from(*rest.as_bytes().first().context("no letter")?))?,
         "save" => {
             let place = rest.replace('/', "\\");
             in_time(|| hand.save_as(Path::new(&place)))?;

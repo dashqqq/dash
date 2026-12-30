@@ -28,6 +28,8 @@ pub enum Command {
     Find,
     FindNext,
     FindPrevious,
+    /// Among the tabs of this window.
+    FindTab,
     Print,
     ZoomIn,
     ZoomOut,
@@ -127,6 +129,7 @@ const SHORTCUTS: &[(&str, u32, Command)] = &[
     ("shift-f5", 0x74, Command::ReloadFresh),
     ("ctrl-s", 'S' as u32, Command::SavePageAs),
     ("ctrl-f", 'F' as u32, Command::Find),
+    ("ctrl-shift-a", 'A' as u32, Command::FindTab),
     ("f3", 0x72, Command::FindNext),
     ("ctrl-g", 'G' as u32, Command::FindNext),
     ("shift-f3", 0x72, Command::FindPrevious),

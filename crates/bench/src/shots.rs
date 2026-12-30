@@ -22,10 +22,21 @@ impl Album {
 pub fn run(port: u16) -> Result<()> {
     let folder = std::env::var_os("DASH_TEST_PICTURES").context("DASH_TEST_PICTURES is not set")?;
     let album = Album(folder.into());
+    // All of them, or those with these names.
+    let wanted = std::env::var("DASH_SHOTS").unwrap_or_default();
+    type Part = fn(u16, &str, &Album) -> Result<()>;
+    let parts: [(&str, Part); 4] = [
+        ("welcome", welcome),
+        ("sidebar", sidebar),
+        ("long", long),
+        ("update", update),
+    ];
     for theme in ["light", "dark"] {
-        welcome(port, theme, &album)?;
-        sidebar(port, theme, &album)?;
-        update(port, theme, &album)?;
+        for (name, part) in parts {
+            if wanted.is_empty() || wanted.split(',').any(|it| it == name) {
+                part(port, theme, &album)?;
+            }
+        }
     }
     Ok(())
 }
@@ -84,6 +95,26 @@ fn sidebar(port: u16, theme: &str, album: &Album) -> Result<()> {
     let to = hand.on_screen(320, 400)?;
     hand.drag(from, to)?;
     album.take(&mut test, &hand, &format!("sidebar-wide-{theme}"))?;
+    test.close()
+}
+
+/// More tabs than there is room for, with the companion on its ledge below them.
+fn long(port: u16, theme: &str, album: &Album) -> Result<()> {
+    let home = Profile::new()?;
+    let (mut test, mut hand) = begin(port, &home, theme, &["links", "article", "story"])?;
+    for _ in 0..7 {
+        for page in ["look", "keys", "article"] {
+            test.run(&[&format!("open HERE/{page}")])?;
+        }
+    }
+    test.run(&["select 2"])?;
+    album.take(&mut test, &hand, &format!("long-start-{theme}"))?;
+    test.run(&["select 24"])?;
+    album.take(&mut test, &hand, &format!("long-end-{theme}"))?;
+    hand.press("button:Show icons only")?;
+    album.take(&mut test, &hand, &format!("long-icons-end-{theme}"))?;
+    test.run(&["select 1"])?;
+    album.take(&mut test, &hand, &format!("long-icons-{theme}"))?;
     test.close()
 }
 

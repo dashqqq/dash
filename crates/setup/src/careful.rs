@@ -20,7 +20,8 @@ use update::{
 use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
 use crate::{
-    FILES, Found, Job, PROGRAM, Result, Trouble, VERSION, Wishes, add_entry, install, running, safe,
+    FILES, Found, Job, PROGRAM, Result, Trouble, VERSION, Wishes, add_entry, icons_of, install,
+    leave_earlier, running, safe, undo_move,
 };
 
 /// dash says within two seconds that it is there. A slow PC, or a virus scanner that looks at a
@@ -50,7 +51,7 @@ pub fn replace(
     job: &Job,
     tell: &dyn Fn(Phase, u32),
 ) -> Result<Option<String>> {
-    if running::is_open(&wishes.folder, wishes.data.as_deref()) {
+    if running::is_open(wishes.home(), wishes.data.as_deref()) {
         return Err(Trouble::Open);
     }
     let to = own_version()?;
@@ -61,8 +62,14 @@ pub fn replace(
     if found.is_some_and(is_older) {
         return Err(Trouble::Older);
     }
+    // Only one move can be remembered at a time.
+    if wishes.from.is_some()
+        && let Some(earlier) = leave_earlier()
+    {
+        return Err(Trouble::Held(earlier.join(PROGRAM)));
+    }
     let Some(data) = wishes.data.as_deref() else {
-        return install(wishes, job);
+        return install_or_undo(found, wishes, job);
     };
     let place = Place::of(data);
     // Until the new files are in place, nobody may open the data and change it.
@@ -70,7 +77,7 @@ pub fn replace(
     let before = place.journal();
     if let Some(it) = before.as_ref().filter(|it| it.stage == Stage::Returning) {
         // The last time ended in the middle of the way back. Its copy is the only good one.
-        return_all(&wishes.folder, data, &place, it)?;
+        return_all(wishes.home(), data, &place, it)?;
     }
     // Placed, but nobody has seen it start: the version before is still the one to return to.
     let unproven = before.filter(|it| {
@@ -92,7 +99,7 @@ pub fn replace(
             .write_journal(&journal(Stage::Changing))
             .map_err(other)?;
         tell(Phase::Installing, 0);
-        let note = install(wishes, job)?;
+        let note = install_or_undo(found, wishes, job)?;
         place
             .write_journal(&journal(Stage::Placed))
             .map_err(other)?;
@@ -105,6 +112,21 @@ pub fn replace(
     }
     drop(held);
     done
+}
+
+/// A move that stops in the middle leaves nothing in the new folder.
+fn install_or_undo(found: Option<&Found>, wishes: &Wishes, job: &Job) -> Result<Option<String>> {
+    let (Some(from), Some(earlier)) = (&wishes.from, found) else {
+        return install(wishes, job);
+    };
+    let icons = icons_of(from);
+    install(wishes, job).inspect_err(|trouble| {
+        // Files of something else are there, and none of ours yet.
+        if !matches!(trouble, Trouble::Taken(_)) {
+            // What went wrong first is worth more than this.
+            let _ = undo_move(earlier, &wishes.folder, &icons);
+        }
+    })
 }
 
 fn copy_data(
@@ -134,8 +156,42 @@ fn copy_program(place: &Place, found: Option<&Found>) -> Result<()> {
     Ok(())
 }
 
-/// Starts the new version and waits until it says that it is there.
-pub fn first_start(wishes: &Wishes, tell: &dyn Fn(Phase, u32)) -> Result<()> {
+/// Starts the new version and waits until it says that it is there. Then the folder is emptied that
+/// it has moved out of. Returns what is left there. If it does not start, the one that was `found`
+/// is back.
+pub fn first_start(
+    found: Option<&Found>,
+    wishes: &Wishes,
+    tell: &dyn Fn(Phase, u32),
+) -> Result<Option<String>> {
+    // They lead to the new folder by now, and to the earlier one again if this goes wrong.
+    let icons = icons_of(&wishes.folder);
+    match watched_start(wishes, tell) {
+        Ok(()) => Ok(empty_earlier()),
+        Err(trouble) => {
+            // Without a way back, everything stays where it is.
+            if !matches!(trouble, Trouble::NoWayBack(..))
+                && let (Some(_), Some(earlier)) = (&wishes.from, found)
+            {
+                undo_move(earlier, &wishes.folder, &icons)?;
+            }
+            Err(trouble)
+        }
+    }
+}
+
+/// What to say if something stays in the folder that dash has moved out of.
+pub fn empty_earlier() -> Option<String> {
+    leave_earlier().map(|it| {
+        format!(
+            "dash works in its new folder. Another program holds a file in the earlier one, which \
+             goes with the next update:\n{}",
+            it.display()
+        )
+    })
+}
+
+fn watched_start(wishes: &Wishes, tell: &dyn Fn(Phase, u32)) -> Result<()> {
     let to = own_version()?;
     let waited = wishes.data.as_deref().and_then(|data| {
         let place = Place::of(data);
@@ -158,7 +214,7 @@ pub fn first_start(wishes: &Wishes, tell: &dyn Fn(Phase, u32)) -> Result<()> {
     }
     let is_back = place.program().join(PROGRAM).is_file();
     let _held = wait_for_lock(data)?;
-    return_all(&wishes.folder, data, &place, &journal)?;
+    return_all(wishes.home(), data, &place, &journal)?;
     Err(Trouble::DidNotStart { is_back })
 }
 

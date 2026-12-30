@@ -22,6 +22,7 @@ use windows::Win32::{
     Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
     System::{
         Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx},
+        SystemInformation::GetTickCount,
         Threading::{AttachThreadInput, GetCurrentThreadId},
     },
     UI::{
@@ -34,25 +35,305 @@ use windows::Win32::{
         Controls::WM_MOUSELEAVE,
         HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
         Input::KeyboardAndMouse::{
-            GetKeyboardState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, SetKeyboardState, VK_CONTROL,
-            VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MENU, VK_SHIFT,
+            GetKeyboardState, GetLastInputInfo, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
+            KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, LASTINPUTINFO, MAPVK_VK_TO_VSC_EX,
+            MOD_NOREPEAT, MOUSE_EVENT_FLAGS, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN,
+            MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL,
+            MOUSEINPUT, MapVirtualKeyW, RegisterHotKey, SendInput, SetKeyboardState, VIRTUAL_KEY,
+            VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MENU, VK_PAUSE, VK_SHIFT,
         },
         WindowsAndMessaging::{
-            EnumChildWindows, GA_ROOT, GUITHREADINFO, GW_OWNER, GetAncestor, GetClassNameW,
-            GetGUIThreadInfo, GetParent, GetWindow, GetWindowTextW, GetWindowThreadProcessId,
-            HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, HTTRANSPARENT, HWND_NOTOPMOST,
-            HWND_TOPMOST, IsIconic, IsZoomed, MA_ACTIVATE, MA_ACTIVATEANDEAT, MA_NOACTIVATEANDEAT,
-            PostMessageW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW,
-            SetWindowPos, ShowWindowAsync, WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_KEYDOWN, WM_KEYUP,
-            WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE,
-            WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
-            WM_NCMOUSEMOVE, WM_NCXBUTTONDOWN, WM_NCXBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
-            WM_SETTEXT, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP, WindowFromPoint,
+            CreateWindowExW, DispatchMessageW, EnumChildWindows, GA_ROOT, GUITHREADINFO, GW_OWNER,
+            GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo,
+            GetMessageW, GetParent, GetSystemMetrics, GetWindow, GetWindowTextW,
+            GetWindowThreadProcessId, HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON,
+            HTTRANSPARENT, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsZoomed, MA_ACTIVATE,
+            MA_ACTIVATEANDEAT, MA_NOACTIVATEANDEAT, MSG, PM_REMOVE, PeekMessageW, PostMessageW,
+            SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+            SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW,
+            SetForegroundWindow, SetWindowPos, ShowWindowAsync, WINDOW_STYLE, WM_ACTIVATE,
+            WM_CLOSE, WM_COMMAND, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
+            WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+            WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEMOVE, WM_NCXBUTTONDOWN,
+            WM_NCXBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTEXT, WM_SYSKEYDOWN, WM_SYSKEYUP,
+            WM_XBUTTONDOWN, WM_XBUTTONUP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+            WindowFromPoint,
         },
     },
 };
 
 use crate::place::windows_of;
+
+/// Without it a window of this class takes no presses.
+const SS_NOTIFY: u32 = 0x100;
+
+/// A small window that stands for another program.
+pub struct Other {
+    /// Keys that this window got while it had the keyboard.
+    keys: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    window: isize,
+    place: (i32, i32),
+}
+
+impl Other {
+    pub fn new(x: i32, y: i32) -> Result<Self> {
+        let (sender, answer) = std::sync::mpsc::channel();
+        let keys = std::sync::Arc::<std::sync::atomic::AtomicUsize>::default();
+        let count = keys.clone();
+        thread::spawn(move || {
+            // SAFETY: A plain window of Windows' own class. It belongs to this thread, which looks
+            // after its messages until the test ends.
+            unsafe {
+                let style = WS_POPUP | WS_VISIBLE | WINDOW_STYLE(SS_NOTIFY);
+                let window = CreateWindowExW(
+                    WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                    windows::core::w!("STATIC"),
+                    windows::core::w!("dash test"),
+                    style,
+                    x,
+                    y,
+                    60,
+                    60,
+                    None,
+                    None,
+                    None,
+                    None,
+                );
+                let _ = sender.send(window.map(|it| it.0 as isize));
+                let mut message = MSG::default();
+                while GetMessageW(&mut message, None, 0, 0).as_bool() {
+                    if message.message == WM_KEYDOWN {
+                        count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    DispatchMessageW(&message);
+                }
+            }
+        });
+        let window = answer.recv()??;
+        Ok(Self {
+            keys,
+            window,
+            place: (x + 30, y + 30),
+        })
+    }
+}
+
+/// A window of this test in front, and one real key that Windows gives to the test instead of to
+/// that window, as dash would get it.
+pub struct KeyInFront {
+    other: Other,
+    /// `None` if dash itself has the key.
+    came: Option<std::sync::mpsc::Receiver<()>>,
+    pointer: (i32, i32),
+}
+
+impl KeyInFront {
+    pub fn new() -> Result<Self> {
+        Self::begin(Some(hold(&[VK_PAUSE.0])?))
+    }
+
+    /// The keys belong to dash, or to nobody.
+    pub fn without_key() -> Result<Self> {
+        Self::begin(None)
+    }
+
+    /// How many keys the window in front got itself.
+    pub fn got(&self) -> usize {
+        self.other.keys.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn begin(came: Option<std::sync::mpsc::Receiver<()>>) -> Result<Self> {
+        let other = Other::new(40, 40)?;
+        let (x, y) = other.place;
+        mouse(x, y, MOUSEEVENTF_MOVE)?;
+        thread::sleep(Duration::from_millis(60));
+        mouse(x, y, MOUSEEVENTF_LEFTDOWN)?;
+        thread::sleep(Duration::from_millis(30));
+        mouse(x, y, MOUSEEVENTF_LEFTUP)?;
+        thread::sleep(Duration::from_millis(300));
+        // A window of this kind takes no press by itself.
+        // SAFETY: A window of this test.
+        let _ = unsafe { SetForegroundWindow(HWND(other.window as _)) };
+        thread::sleep(Duration::from_millis(300));
+        let it = Self {
+            other,
+            came,
+            pointer: pointer()?,
+        };
+        it.nothing_changed()?;
+        Ok(it)
+    }
+
+    /// The window is still in front, and the pointer where it was.
+    pub fn nothing_changed(&self) -> Result<()> {
+        ensure!(pointer()? == self.pointer, "the pointer has moved");
+        // SAFETY: It only asks.
+        let front = unsafe { GetForegroundWindow() };
+        ensure!(
+            front.0 as isize == self.other.window,
+            "another window is in front"
+        );
+        Ok(())
+    }
+
+    /// Presses the real key, and waits until Windows has given it to this test.
+    pub fn press(&self) -> Result<()> {
+        while self.came.as_ref().is_some_and(|it| it.try_recv().is_ok()) {}
+        self.type_key(VK_PAUSE.0)?;
+        let Some(came) = &self.came else {
+            return Ok(());
+        };
+        came.recv_timeout(Duration::from_secs(2))
+            .context("the key went somewhere else")
+    }
+
+    /// A real key, down and up.
+    pub fn type_key(&self, key: u16) -> Result<()> {
+        self.nothing_changed()?;
+        for flags in [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP] {
+            let ki = KEYBDINPUT {
+                wVk: VIRTUAL_KEY(key),
+                dwFlags: flags,
+                ..Default::default()
+            };
+            let event = INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 { ki },
+            };
+            // SAFETY: One whole event with its size.
+            let sent = unsafe { SendInput(&[event], size_of::<INPUT>() as i32) };
+            ensure!(sent == 1, "Windows did not take the key");
+            thread::sleep(Duration::from_millis(20));
+        }
+        // SAFETY: It only asks.
+        std::fs::write(own_mark(), unsafe { GetTickCount() }.to_string())?;
+        Ok(())
+    }
+}
+
+/// This program has these keys until it ends or the answer is dropped, as another program might.
+pub fn hold(keys: &[u16]) -> Result<std::sync::mpsc::Receiver<()>> {
+    let (sender, came) = std::sync::mpsc::channel();
+    let (ready, is_ready) = std::sync::mpsc::channel();
+    let keys = keys.to_vec();
+    thread::spawn(move || {
+        // SAFETY: The keys belong to this thread, and Windows frees them when the thread ends.
+        unsafe {
+            let mut got = true;
+            for (at, key) in keys.iter().enumerate() {
+                got &= RegisterHotKey(None, at as i32, MOD_NOREPEAT, u32::from(*key)).is_ok();
+            }
+            if ready.send(got).is_err() || !got {
+                return;
+            }
+            let mut message = MSG::default();
+            loop {
+                while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                    if message.message == WM_HOTKEY && sender.send(()).is_err() {
+                        return;
+                    }
+                }
+                if STOP_HOLDING.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+    });
+    ensure!(is_ready.recv()?, "another program has one of these keys");
+    Ok(came)
+}
+
+static STOP_HOLDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The last `hold` ends.
+pub fn let_go() {
+    STOP_HOLDING.store(true, std::sync::atomic::Ordering::Relaxed);
+    thread::sleep(Duration::from_millis(80));
+}
+
+/// Where a test notes when it moved the mouse last, so that the next test does not take it for the
+/// user's hand.
+fn own_mark() -> std::path::PathBuf {
+    std::env::temp_dir().join("dash-test-mouse.txt")
+}
+
+/// Fails unless keyboard and mouse have rested for five minutes, except for a test's own presses.
+pub fn nobody_is_here() -> Result<()> {
+    let mut last = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: Both only ask, and the structure has its size.
+    let rested = unsafe {
+        GetLastInputInfo(&mut last).ok()?;
+        GetTickCount().wrapping_sub(last.dwTime) / 1000
+    };
+    let own = std::fs::read_to_string(own_mark()).unwrap_or_default();
+    let own = own
+        .trim()
+        .parse::<u32>()
+        .is_ok_and(|own| own.abs_diff(last.dwTime) < 50);
+    println!("nobody has used this PC for {rested} s, or that was a test: {own}");
+    ensure!(
+        own || rested >= 300,
+        "somebody uses this PC, so the mouse stays theirs"
+    );
+    Ok(())
+}
+
+fn pointer() -> Result<(i32, i32)> {
+    let mut at = POINT::default();
+    // SAFETY: It only asks.
+    unsafe { GetCursorPos(&mut at)? };
+    Ok((at.x, at.y))
+}
+
+/// One event of the real mouse.
+fn mouse(x: i32, y: i32, what: MOUSE_EVENT_FLAGS) -> Result<()> {
+    // SAFETY: These only ask.
+    let [left, top, wide, high] = unsafe {
+        [
+            SM_XVIRTUALSCREEN,
+            SM_YVIRTUALSCREEN,
+            SM_CXVIRTUALSCREEN,
+            SM_CYVIRTUALSCREEN,
+        ]
+        .map(|it| GetSystemMetrics(it))
+    };
+    // The middle of the dot, in parts of 65,536 of all screens together.
+    let part = |at: i32, all: i32| ((i64::from(at) * 65536 + 32768) / i64::from(all)) as i32;
+    let (dx, dy, flags) = if what == MOUSEEVENTF_MOVE {
+        let flags = what | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+        (part(x - left, wide), part(y - top, high), flags)
+    } else {
+        (0, 0, what)
+    };
+    let mi = MOUSEINPUT {
+        dx,
+        dy,
+        dwFlags: flags,
+        mouseData: if what == MOUSEEVENTF_WHEEL {
+            -120_i32 as u32
+        } else {
+            0
+        },
+        ..Default::default()
+    };
+    let event = INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 { mi },
+    };
+    // SAFETY: One whole event with its size.
+    let sent = unsafe { SendInput(&[event], size_of::<INPUT>() as i32) };
+    ensure!(sent == 1, "Windows did not take the mouse event");
+    // SAFETY: It only asks.
+    if [MOUSEEVENTF_LEFTUP, MOUSEEVENTF_WHEEL].contains(&what) {
+        // SAFETY: It only reads a clock.
+        std::fs::write(own_mark(), unsafe { GetTickCount() }.to_string())?;
+    }
+    Ok(())
+}
 
 /// Longer than dash's lists take to fade out, as with a calm press.
 const HOLD: Duration = Duration::from_millis(230);
@@ -239,6 +520,18 @@ impl Hand {
         Ok(things.iter().any(|it| it.name.contains(name)))
     }
 
+    /// What the engine shows, by name.
+    pub fn engine_names(&self) -> Result<Vec<String>> {
+        let all = crate::processes::tree(self.process)?;
+        let all = all.into_iter().map(|(process, _)| process);
+        let others: Vec<_> = all.filter(|&it| it != self.process).collect();
+        Ok(self
+            .things_of(&others)?
+            .into_iter()
+            .map(|it| it.name)
+            .collect())
+    }
+
     /// Whether the engine shows its own list of downloads. dash has a button of the same name.
     pub fn engine_list(&self) -> Result<bool> {
         let all = crate::processes::tree(self.process)?;
@@ -337,6 +630,15 @@ impl Hand {
     /// The first thing whose name starts like this. "tab:", "row:" or "button:" before it says
     /// what it must be, because a page can have words of the same name.
     pub fn look(&self, name: &str) -> Result<Option<Thing>> {
+        // One look in about 400 comes while the window is drawn, and a row is missing in it.
+        if let Some(it) = self.look_once(name)? {
+            return Ok(Some(it));
+        }
+        thread::sleep(Duration::from_millis(60));
+        self.look_once(name)
+    }
+
+    fn look_once(&self, name: &str) -> Result<Option<Thing>> {
         let kinds = [
             ("tab:", UIA_TabItemControlTypeId),
             ("row:", UIA_MenuItemControlTypeId),
@@ -713,6 +1015,94 @@ impl Hand {
             HTCLIENT => post(window, WM_LBUTTONUP, 0, inside(window, x, y)),
             hit => post(window, WM_NCLBUTTONUP, hit as usize, both(x, y)),
         }
+    }
+
+    /// The mouse of this PC itself, as Windows gives it to every program. Only while nobody uses
+    /// the PC: `nobody_is_here` first. It never presses on a window that is not the test's, and
+    /// gives up when somebody else has moved the mouse since `last`.
+    pub fn real_press(&self, x: i32, y: i32, last: &mut Option<(i32, i32)>) -> Result<()> {
+        let _turn = turn();
+        if let Some(before) = *last {
+            ensure!(
+                pointer()? == before,
+                "somebody moved the mouse, so this stops"
+            );
+        }
+        self.under(x, y)?;
+        if std::env::var_os("DASH_TEST_AT_ONCE").is_some() {
+            // As a program does it that works the mouse for somebody.
+            mouse(x, y, MOUSEEVENTF_MOVE)?;
+            mouse(x, y, MOUSEEVENTF_LEFTDOWN)?;
+            mouse(x, y, MOUSEEVENTF_LEFTUP)?;
+            *last = Some(pointer()?);
+            return Ok(());
+        }
+        mouse(x, y, MOUSEEVENTF_MOVE)?;
+        thread::sleep(Duration::from_millis(40));
+        *last = Some(pointer()?);
+        let (window, _) = self.under(x, y)?;
+        ensure!(self.is_ours(window), "that is not the test's window");
+        mouse(x, y, MOUSEEVENTF_LEFTDOWN)?;
+        thread::sleep(Duration::from_millis(30));
+        mouse(x, y, MOUSEEVENTF_LEFTUP)
+    }
+
+    /// The real wheel, three steps down.
+    pub fn real_wheel(&self, x: i32, y: i32, last: &mut Option<(i32, i32)>) -> Result<()> {
+        if let Some(before) = *last {
+            ensure!(
+                pointer()? == before,
+                "somebody moved the mouse, so this stops"
+            );
+        }
+        self.under(x, y)?;
+        mouse(x, y, MOUSEEVENTF_MOVE)?;
+        *last = Some(pointer()?);
+        for _ in 0..3 {
+            thread::sleep(Duration::from_millis(60));
+            mouse(x, y, MOUSEEVENTF_WHEEL)?;
+        }
+        Ok(())
+    }
+
+    /// The real mouse goes to another program: a small window of this test.
+    pub fn real_press_on(&self, other: &Other, last: &mut Option<(i32, i32)>) -> Result<()> {
+        let (x, y) = other.place;
+        if let Some(before) = *last {
+            ensure!(
+                pointer()? == before,
+                "somebody moved the mouse, so this stops"
+            );
+        }
+        mouse(x, y, MOUSEEVENTF_MOVE)?;
+        thread::sleep(Duration::from_millis(40));
+        *last = Some(pointer()?);
+        // SAFETY: It only asks.
+        let there = unsafe { WindowFromPoint(POINT { x, y }) };
+        ensure!(
+            there.0 as isize == other.window,
+            "something lies over the small window"
+        );
+        mouse(x, y, MOUSEEVENTF_LEFTDOWN)?;
+        thread::sleep(Duration::from_millis(30));
+        mouse(x, y, MOUSEEVENTF_LEFTUP)
+    }
+
+    /// What Windows sends for the first or second key of a video, without the key.
+    pub fn video_key(&self, turn: usize, which: usize) -> Result<()> {
+        let id = 0x100 + (turn % 0x1000) * 2 + which;
+        post(self.main()?, WM_HOTKEY, id, 0)
+    }
+
+    /// As with Alt+F4.
+    pub fn close(&self) -> Result<()> {
+        post(self.main()?, WM_CLOSE, 0, 0)
+    }
+
+    /// Whether Windows says that dash's main window is the one in front.
+    pub fn is_in_front(&self) -> Result<bool> {
+        // SAFETY: It only asks.
+        Ok(unsafe { GetForegroundWindow() } == self.main()?)
     }
 
     /// As if the user had gone to another program.

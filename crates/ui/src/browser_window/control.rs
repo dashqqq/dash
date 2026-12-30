@@ -183,6 +183,8 @@ pub enum Control {
     CheckFile(i64, String),
     /// Lists what the page links to, then as in that list.
     ShowFilm,
+    /// Nothing asks how the video stands.
+    Again(TabId, Option<engine::AgainCommand>),
     ShowLinks,
     /// "files", "others" or the name of a kind.
     FilterLinks(String),
@@ -233,6 +235,10 @@ impl BrowserWindow {
             "address"
         } else if self.search_focused(window, cx) {
             "search"
+        } else if self.tab_search_focused(window, cx) {
+            "tab search"
+        } else if self.find_focused(window, cx) {
+            "find"
         } else if self.tab_list.is_focused(window) {
             "tabs"
         } else if self.library.list.is_focused(window) {
@@ -259,7 +265,7 @@ impl BrowserWindow {
         };
         format!(
             "tab {} of {}, focus {focus}, problem {}, screen {}, menu {}, look {look}, search {}, \
-             notice {}, key {}, welcome {}, zoom {:.0}, found {found}, {}, at {}, words {}, copied {}, bar {:?}, shown {}",
+             notice {}, key {}, welcome {}, zoom {:.0}, found {found}, {}, at {}, words {}, copied {}, looks for {}, guide {}, bar {:?}, shown {}",
             tab.id.0,
             self.tabs.list().len(),
             problem.as_deref().unwrap_or("none"),
@@ -274,6 +280,8 @@ impl BrowserWindow {
             tab.url,
             self.search.read(cx).text(),
             crate::text_input::pretended_clipboard().unwrap_or_default(),
+            self.find_input.read(cx).text(),
+            self.describe_guide(),
             self.address_mark(cx),
             self.address.read(cx).text(),
         )
@@ -462,6 +470,9 @@ impl BrowserWindow {
             Control::DownloadLimit => self.change_download_limit(window, cx),
             Control::CheckFile(id, copied) => self.check_file(id, Some(copied), window, cx),
             Control::ShowFilm => self.show_film(window, cx),
+            Control::Again(tab, what) => {
+                self.command_page(tab, what.map_or(ViewCommand::AskAgain, ViewCommand::Again));
+            }
             Control::ShowLinks => self.show_links(window, cx),
             Control::FilterLinks(name) => {
                 let kind = engine::FileKind::ALL

@@ -4,7 +4,7 @@ A web browser for Windows 10 and 11, with tabs that sleep and a small cat called
 It is written in Rust, draws its own interface with GPUI, and shows pages with Microsoft WebView2,
 the engine of Edge.
 
-> **This is an early test version, 0.1.0-beta.2.** It has been tested on one PC only and is not signed for Windows.
+> **This is an early test version, 0.1.0-beta.3.** It has been tested on one PC only and is not signed for Windows.
 > Keep your usual browser, and don't keep anything in dash that you couldn't lose.
 
 ![The first start of dash](docs/pictures/new-tab-light.png)
@@ -26,6 +26,9 @@ The pages in these pictures are made up. The pictures are from beta.1.
 - Private windows
 - Ad blocking with uBlock Origin Lite, which dash downloads when you turn it on ([how](docs/UBLOCK.md))
 - Looks once a day for a new version, and installs it when you agree. You can turn that off ([how it works](docs/UPDATES.md))
+- Finds an open tab by its name or site (Ctrl+Shift+A)
+- Video shortcuts: one key shows the last ten seconds again, while another program stays in front. Off until you press "Start". Not tested with games
+- Your companion holds the steps of a guide for you, one at a time
 - A task manager (Shift+Esc) with the memory and processor use of each tab
 - Finds out why a site does not load
 - Brings bookmarks, history and open tabs from another browser
@@ -36,17 +39,18 @@ separate window of dash ([how](docs/AGENT.md)). Please leave both off for now.
 
 ## Install
 
-**Already have dash? Just start the new setup. Everything stays.** Only a download that is not finished has to be started again; dash asks before.
+**Already have dash?** In beta.2, press "Update now" when dash tells you about the new version. Or start the new setup. Your tabs, bookmarks, history, passwords and settings stay.
+Text that you typed into a web page is not kept: send or save it first. A download that is not finished has to be started again; dash asks before.
 
-**The portable beta.1 has a security fault:** a false Windows library in the same folder as `dash.exe` could run together with it. Please change to beta.2, in a new, empty folder.
+**The portable beta.1 has a security fault:** a false Windows library in the same folder as `dash.exe` could run together with it. Please change to the newest version, in a new, empty folder.
 
 You need Windows 10 or 11, 64 bit. Not sure which file to take? Take Setup. Both files are on the
 [Releases](https://github.com/dashqqq/dash/releases) page. Each is about 10 MB, and dash then takes about 25 MB on the disk.
 
 | File | What to do |
 |---|---|
-| `dash-0.1.0-beta.2-setup.exe` | Start it and press "Install". dash is then in the Start menu. It needs no administrator rights |
-| `dash-0.1.0-beta.2-portable.zip` | Right-click it, choose "Extract All", and start `dash.exe` in the new folder |
+| `dash-0.1.0-beta.3-setup.exe` | Start it and press "Install". dash is then in the Start menu. It needs no administrator rights |
+| `dash-0.1.0-beta.3-portable.zip` | Right-click it, choose "Extract All", and start `dash.exe` in the new folder |
 
 **Setup and Portable share the same data.** Both keep tabs, history and settings in `%LOCALAPPDATA%\dash`. So you see the same tabs in
 both, and deleting the data of one deletes it for the other.
@@ -73,10 +77,10 @@ This compares your file with the one that was published. Open PowerShell from th
 cd "$HOME\Downloads"
 ```
 ```powershell
-$should = "1f1b7336351de93229dc4a64f27b7d3919d76ded40f47e862b7d8f28f9ebac10"
+$should = "df9e6c4b9afda5ae61f8935ac1bb5a993f9f2f6d9a0b50968469075d178b85b3"
 ```
 ```powershell
-(Get-FileHash .\dash-0.1.0-beta.2-setup.exe -Algorithm SHA256).Hash -eq $should
+(Get-FileHash .\dash-0.1.0-beta.3-setup.exe -Algorithm SHA256).Hash -eq $should
 ```
 
 | You see | It means |
@@ -86,7 +90,7 @@ $should = "1f1b7336351de93229dc4a64f27b7d3919d76ded40f47e862b7d8f28f9ebac10"
 | Only `False` | It is another file. Delete it, and don't start it |
 
 For the portable zip, use its name in the last line and this number in the second:
-`1a0be2758f42a6629ae85685931a06a1a1989a12d8e182f6cc17820cb521e22a`
+`04ab995b60f4f3d6287ac1ed82bdfa0b641e942b904bdd1d66f73cb5c90506ac`
 
 The file `SHA256SUMS.txt` beside the downloads has the same numbers. This check finds a broken or exchanged download. It does not
 prove who made the file.
@@ -96,7 +100,7 @@ prove who made the file.
 - **Setup:** dash says when there is a new version. Press "Update now", and "Restart now" when it is ready. You can also start the new Setup yourself. It makes a safe copy of your data first, and
   brings the old version back if the new one doesn't start.
 - **Portable:** dash says when there is a new version and opens the page. Close dash, extract the new zip into a new, empty folder, and delete the old one.
-- **From beta.1:** it does not look for new versions yet. Get beta.2 once by hand.
+- **From beta.1:** it does not look for new versions yet. Get the newest setup once by hand.
 
 Your tabs, history and settings stay.
 
@@ -108,7 +112,7 @@ Your tabs, history and settings stay.
 
 ### Without a window
 
-`dash-0.1.0-beta.2-setup.exe --silent`, with `--folder=C:\some\folder`, `--desktop` or `--no-start-menu` if you like.
+`dash-0.1.0-beta.3-setup.exe --silent`, with `--folder=C:\some\folder`, `--desktop` or `--no-start-menu` if you like.
 It ends with 0: installed, 1: failed, 2: dash is open, 3: installed, but WebView2 is missing.
 `dash-uninstall.exe --silent` keeps your data; with `--delete-data` it deletes it.
 
@@ -124,9 +128,11 @@ It ends with 0: installed, 1: failed, 2: dash is open, 3: installed, but WebView
 Known faults:
 
 - dash warns about lost text only if the page itself asks. Send or save long texts before you close a tab or the window.
-- Right after you wake a sleeping tab, the first click on the cross or the three dots may do nothing. Click again.
+- After the warning about a file that is rarely downloaded, the next shortcut does nothing. If that was Ctrl+Shift+N, you are still in the normal window: press it again.
+- Your companion's steps are gone when you close the window, and dash does not ask first.
+- Portable version: after "Open its page" the new tab closed again a few times in our tests. If it happens, open the page of dash yourself.
 - Movements can stutter while the PC is very busy.
-- If other words stand before the path of a file, or its drive is missing, dash still takes it for a search and sends it to the search engine.
+- If a path has no drive letter, dash may still take it for a search and send it to the search engine.
 
 The rest is in [docs/BETA-2.md](docs/BETA-2.md).
 
@@ -153,8 +159,8 @@ Your PC will give other numbers. Where two measurements differ, the worse one is
 
 **Where others are better:** on the same PC, Chrome and Edge showed the first page sooner and needed less processor time for a video.
 
-**A test that beta.1 did not pass**, and that has not been repeated with beta.2: 4 hours of opening, pausing and closing tabs, 5,994 in all. dash did not crash, but its memory grew from 103 MB in the first hour to
-125 MB in the last. The last hour was 6.8 % above the hour before, and our limit is 5 %. The reason: WebView2 keeps about 10 KB for every tab that was
+**A test that dash has not passed yet:** 4 hours of opening, pausing and closing tabs, 5,994 in all, 30 December 2026. dash did not crash, but with beta.3 its memory grew from 90 MB in the first hour to
+100 MB in the last. The last hour was about 5 % above the hour before. That is right at our limit of 5 %, and the test counts it as failed. beta.2 grew from 107 to 127 MB, 7 % in the last hour. The reason, found with beta.1: WebView2 keeps about 10 KB for every tab that was
 opened and closed. A window with WebView2 alone, without dash, does the same. Starting dash again frees it.
 
 ## Report a problem
@@ -191,11 +197,11 @@ Reports of problems are the best help now, above all from PCs that are not like 
 
 ## Who made it
 
-dash is by dashqqq. The code was written with an AI, Claude Code. A second, separate AI session reviewed and tested it, and it was tried by hand.
+dash is made by Akash Deep Baruah ([@dashqqq](https://github.com/dashqqq)). The code was written with an AI, Claude Code. A second, separate AI session reviewed and tested it, and it was tried by hand.
 
 ## Licence
 
-Copyright 2026 dashqqq. dash is under **MIT OR Apache-2.0**: you may choose [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE).
+Copyright 2026 Akash Deep Baruah. dash is under **MIT OR Apache-2.0**: you may choose [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE).
 One file is Apache 2.0 only: `crates/ui/src/text_input.rs`, which is adapted from GPUI.
 
 Work of other people keeps its own licence. What is in this repository is listed in [LICENSES-OF-OTHERS.md](LICENSES-OF-OTHERS.md), and the libraries inside `dash.exe` in

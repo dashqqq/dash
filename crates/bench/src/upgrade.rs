@@ -25,7 +25,7 @@ use crate::{
     Profile,
     choices::Test,
     hand::Hand,
-    install::{NO_WINDOW, Place, Setup, Started, entry, make_icon},
+    install::{NO_WINDOW, Place, Running, Setup, Started, entry, make_icon},
     leave::{Checks, print},
 };
 
@@ -34,6 +34,14 @@ const BIG: usize = 24 << 20;
 const PROGRAM: &str = "dash.exe";
 /// Downloads are slow while somebody watches them.
 static SLOW: AtomicBool = AtomicBool::new(true);
+
+/// The version that is there before. DASH_TEST_OLD_VERSION says so when it is not beta.1.
+fn old_version() -> &'static str {
+    static VERSION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        std::env::var("DASH_TEST_OLD_VERSION").unwrap_or_else(|_| "0.1.0-beta.1".to_owned())
+    });
+    &VERSION
+}
 
 fn big() -> Vec<u8> {
     let mut state = 77_u32;
@@ -265,7 +273,7 @@ impl World {
         }
         copy_folder(&self.home.0.join("made"), &all)?;
         if installed {
-            self.place().write_entry("0.1.0-beta.1")
+            self.place().write_entry(old_version())
         } else {
             fs::remove_dir_all(self.place().programs())?;
             for icon in [self.place().shortcut(), self.place().desktop_icon()] {
@@ -450,7 +458,7 @@ fn whole(world: &World, new: &Path, broken: &Path) -> Result<Checks> {
     thread::sleep(Duration::from_secs(4));
     let waits = old.dash.running.child.try_wait()?.is_none();
     checks.push(("dash is not closed by force", yes(waits), "yes"));
-    checks.push(("nothing has changed yet", listed()?, "0.1.0-beta.1"));
+    checks.push(("nothing has changed yet", listed()?, old_version()));
     // The user changes their mind in dash, looks, and lets the setup ask once more.
     old.run(&["close-anyway off"])?;
     old.log.quiet(&old.dash, 1500);
@@ -521,7 +529,7 @@ impl IntoCheck for (&'static str, &'static str, &'static str) {
 /// Everything is as it was, and beta.1 opens with it.
 fn as_before(world: &World, before: &Data, passing: &[&str], checks: &mut Checks) -> Result<()> {
     checks.push(("the program", world.whose(&[])?, "the old one").into_check());
-    checks.push(("the list of programs", listed()?, "0.1.0-beta.1"));
+    checks.push(("the list of programs", listed()?, old_version()));
     checks.push((
         "lost or changed",
         lost(before, &world.rows()?, passing),
@@ -749,6 +757,229 @@ fn returns(world: &World, new: &Path, broken: &Path) -> Result<Checks> {
     Ok(checks)
 }
 
+/// One value of dash's entry in the list of programs.
+fn entry_says(name: &str) -> Result<String> {
+    let asked = Command::new("reg")
+        .args(["query", &entry()?, "/v", name])
+        .creation_flags(NO_WINDOW)
+        .output()?;
+    let text = String::from_utf8_lossy(&asked.stdout).into_owned();
+    let value = text.split_once("REG_SZ").map(|(_, value)| value.trim());
+    Ok(value.unwrap_or("nothing").into())
+}
+
+/// The names in a folder.
+fn inside(folder: &Path) -> String {
+    let names = fs::read_dir(folder).into_iter().flatten().flatten();
+    let mut names: Vec<_> = names
+        .map(|it| it.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names.join(" ")
+}
+
+/// Waits until the uninstaller, or a copy of it, has emptied this.
+fn is_gone(folder: &Path) -> bool {
+    let end = Instant::now() + Duration::from_secs(20);
+    while folder.exists() && Instant::now() < end {
+        thread::sleep(Duration::from_millis(100));
+    }
+    !folder.exists()
+}
+
+/// dash is there already, and the user wants it in another folder.
+fn moved(world: &World, new: &Path, broken: &Path) -> Result<Checks> {
+    let mut checks = Checks::new();
+    let before = world.rows()?;
+    let place = world.place();
+    let old_home = place.programs();
+    let far = world.all().join("other").join("dash");
+    let program = far.join(PROGRAM);
+    let to = |folder: &Path| format!("--folder={}", folder.display());
+    let is = |one: &str, two: &Path| yes(one.eq_ignore_ascii_case(&two.display().to_string()));
+    let old_files = inside(&old_home);
+
+    // Without a word about moving, nothing silently makes a second one.
+    // A long path is shown without its middle.
+    let looks = |text: &str| text.contains(r"\world\local\Programs\dash");
+    let setup = Setup::open(&place, new)?;
+    let mut setup = setup;
+    let words = setup.says("Update it where it is")?;
+    checks.push(("it says where dash is", yes(looks(&words)), "yes"));
+    setup.press("Cancel")?;
+    setup.program.end()?;
+    checks.push(("cancelled", inside(&old_home), old_files.clone().leak()));
+    checks.push(("and listed as before", listed()?, old_version()));
+
+    // A folder with files of something else, and the one where it is already.
+    let taken = world.all().join("taken").join("dash");
+    fs::create_dir_all(&taken)?;
+    fs::write(taken.join("README.md"), "mine")?;
+    let mut setup = Setup::open(&place, new)?;
+    setup.hand.press("Move it to another folder")?;
+    setup.press("Next")?;
+    setup.says("put it there again")?;
+    setup.press("Move")?;
+    setup.says("dash is there already")?;
+    setup.press("Back")?;
+    setup.says("Update it where it is")?;
+    setup.press("Cancel")?;
+    setup.program.end()?;
+    let refused = place
+        .command(new)
+        .args(["--silent", "--move", &to(&taken)])
+        .status()?;
+    checks.push(("not into other files", yes(refused.success()), "no"));
+    checks.push(("which stay", inside(&taken), "README.md"));
+    checks.push(("still there", inside(&old_home), old_files.clone().leak()));
+    checks.push((
+        "listed there",
+        is(&entry_says("InstallLocation")?, &old_home),
+        "yes",
+    ));
+
+    // The new one does not start: the old one is back where it was, and nothing in the new place.
+    let icon = fs::read(place.shortcut())?;
+    let mut command = place.command(broken);
+    let mut setup = Setup::with(command.args(["--move", &to(&far)]))?;
+    setup.says("Move it to another folder")?;
+    setup.press("Next")?;
+    setup.says("put it there again")?;
+    setup.press("Move")?;
+    setup.says("earlier version")?;
+    setup.press("Close")?;
+    setup.program.end()?;
+    checks.push(("a broken one leaves nothing", yes(far.exists()), "no"));
+    checks.push((
+        "the old one is whole",
+        inside(&old_home),
+        old_files.clone().leak(),
+    ));
+    checks.push((
+        "listed where it was",
+        is(&entry_says("InstallLocation")?, &old_home),
+        "yes",
+    ));
+    checks.push(("nothing to empty", entry_says("MovedFrom")?, "nothing"));
+    let same = fs::read(place.shortcut())? == icon;
+    println!("  the icon in the Start menu has the same bytes: {same}");
+    as_before(world, &before, &["1 | http"], &mut checks)?;
+
+    // Now it works. Somebody's own file in the old folder stays.
+    world.again(true)?;
+    fs::write(old_home.join("mine.txt"), "mine")?;
+    let mut command = place.command(new);
+    let mut setup = Setup::with(command.args([&to(&far)]))?;
+    setup.says("Move it to another folder")?;
+    setup.press("Next")?;
+    setup.says("put it there again")?;
+    setup.press("Move")?;
+    let dash = Started::from(&program)?;
+    setup.program.end()?;
+    dash.close()?;
+    checks.push((
+        "the old folder has only the other file",
+        inside(&old_home),
+        "mine.txt",
+    ));
+    checks.push((
+        "listed in the new one",
+        is(&entry_says("InstallLocation")?, &far),
+        "yes",
+    ));
+    let uninstaller = far.join("dash-uninstall.exe");
+    let named = entry_says("UninstallString")?.contains(&*uninstaller.to_string_lossy());
+    checks.push(("and removed from there", yes(named), "yes"));
+    checks.push(("nothing left to empty", entry_says("MovedFrom")?, "nothing"));
+    checks.push((
+        "lost or changed",
+        lost(&before, &world.rows()?, &["1 | http"]),
+        "nothing",
+    ));
+    for (name, icon) in [
+        ("the Start menu leads there", place.shortcut()),
+        ("the desktop leads there", place.desktop_icon()),
+    ] {
+        let leads = String::from_utf8_lossy(&fs::read(icon)?).replace('\0', "");
+        let leads = leads.contains(r"other\dash\dash.exe") && !leads.contains(r"Programs\dash");
+        checks.push((name, yes(leads), "yes"));
+    }
+
+    // Silently: only with the word for it. A third dash is never made.
+    let third = world.all().join("third").join("dash");
+    let done = place
+        .command(new)
+        .args(["--silent", &to(&third)])
+        .status()?;
+    checks.push(("silently updated where it is", yes(done.success()), "yes"));
+    checks.push(("and not a second one", yes(third.exists()), "no"));
+
+    // The power goes at any moment of a move: whichever dash is listed is whole, and the next
+    // setup and the uninstaller know about both.
+    let mut bad = Vec::new();
+    let mut seen = BTreeSet::new();
+    for wait in [0, 20, 60, 100, 140, 160, 180, 200, 220, 240, 260, 300, 400] {
+        world.again(true)?;
+        let mut setup = Running(
+            place
+                .command(new)
+                .args(["--silent", "--move", &to(&far)])
+                .spawn()?,
+        );
+        // The copy of the data comes first, and is cut in another part.
+        let end = Instant::now() + Duration::from_secs(40);
+        while !far.exists() {
+            ensure!(Instant::now() < end, "it does not begin to move");
+            thread::sleep(Duration::from_millis(1));
+        }
+        thread::sleep(Duration::from_millis(wait));
+        let _ = setup.0.kill();
+        setup.0.wait()?;
+        let listed = PathBuf::from(entry_says("InstallLocation")?);
+        if !listed.join(PROGRAM).is_file() || !listed.join("dash-uninstall.exe").is_file() {
+            bad.push(format!("{wait} ms: {} is not whole", listed.display()));
+        }
+        let both = [&old_home, &far].map(|it| it.join(PROGRAM).is_file());
+        let noted = entry_says("MovedFrom")? != "nothing";
+        println!(
+            "  cut at {wait} ms: old {}, new {}, noted {noted}",
+            both[0], both[1]
+        );
+        seen.insert((both, noted));
+        let done = place.command(new).arg("--silent").status()?;
+        if !done.success() {
+            bad.push(format!("{wait} ms: the next setup failed"));
+        }
+        let there = [&old_home, &far].map(|it| it.join(PROGRAM).is_file());
+        if there[0] == there[1] {
+            bad.push(format!(
+                "{wait} ms: then old {}, new {}",
+                there[0], there[1]
+            ));
+        }
+        let gone = lost(&before, &world.rows()?, &[]);
+        if gone != "nothing" {
+            bad.push(format!("{wait} ms: {gone}"));
+        }
+    }
+    checks.push(("wrong after 13 cuts", bad.join(", "), ""));
+    checks.push(("cuts hit different moments", yes(seen.len() > 1), "yes"));
+
+    // And removed: nothing stays in either place.
+    let home = PathBuf::from(entry_says("InstallLocation")?);
+    let uninstaller = home.join("dash-uninstall.exe");
+    place.command(&uninstaller).arg("--silent").status()?;
+    checks.push((
+        "removed from the list",
+        entry_says("InstallLocation")?,
+        "nothing",
+    ));
+    let gone = is_gone(&home) && !old_home.join(PROGRAM).exists() && !program.exists();
+    checks.push(("and from both folders", yes(gone), "yes"));
+    checks.push(("its icons too", yes(place.shortcut().exists()), "no"));
+    Ok(checks)
+}
+
 /// Only the portable dash was there, and it is open.
 fn portable(world: &World, new: &Path, _: &Path) -> Result<Checks> {
     let mut checks = Checks::new();
@@ -800,7 +1031,7 @@ pub fn run() -> Result<()> {
         port: serve()?,
     };
     type Part = (&'static str, fn(&World, &Path, &Path) -> Result<Checks>);
-    let parts: [Part; 7] = [
+    let parts: [Part; 8] = [
         ("closed", closed),
         ("whole", whole),
         ("cancel", cancel),
@@ -808,6 +1039,7 @@ pub fn run() -> Result<()> {
         ("full", full),
         ("returns", returns),
         ("portable", portable),
+        ("moved", moved),
     ];
     world.make().context("beta.1 could not make its data")?;
     world.put_aside()?;

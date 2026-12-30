@@ -4,6 +4,8 @@
 //! a few rows and takes out two that are wrong here. What a row opens comes from the
 //! page, so only addresses of the web are offered.
 
+use std::{cell::RefCell, rc::Rc};
+
 use webview2_com::{
     ContextMenuRequestedEventHandler, CustomItemSelectedEventHandler,
     Microsoft::Web::WebView2::Win32::*,
@@ -27,6 +29,9 @@ const IMPORT_PASSWORDS: (i32, &str) = (52999, "Import passwords");
 /// More than anybody searches for.
 const LONGEST: usize = 500;
 
+/// More than thirty long steps.
+const MOST_GIVEN: usize = 60_000;
+
 /// How much of it the row shows.
 const SHOWN: usize = 30;
 
@@ -35,10 +40,11 @@ pub fn extend(
     core: &ICoreWebView2,
     environment: &ICoreWebView2Environment,
     view: &ReadyView,
+    helper: &Rc<RefCell<Option<String>>>,
 ) -> Result<()> {
     let environment = environment.cast::<ICoreWebView2Environment9>()?;
     let (events, private) = (view.events.clone(), view.private);
-    let saves_page = view.saves_page.clone();
+    let (saves_page, helper) = (view.saves_page.clone(), helper.clone());
     let asked = ContextMenuRequestedEventHandler::create(Box::new(move |_, args| {
         let Some(args) = args else { return Ok(()) };
         // SAFETY: Getters on live event arguments.
@@ -46,7 +52,12 @@ pub fn extend(
         take_out(&rows)?;
         saves_page.set(is_of_page(&target)?);
         for (at, choice) in choices(&target, private)?.into_iter().enumerate() {
-            let row = row(&environment, id, choice, &events)?;
+            let name = helper.borrow().clone();
+            if matches!(choice, MenuChoice::Give(_)) && name.is_none() {
+                continue;
+            }
+            let label = label(&choice, name.as_deref().unwrap_or_default());
+            let row = row(&environment, id, choice, &label, &events)?;
             // SAFETY: Both are live, and the list has at least as many rows as were added.
             unsafe { rows.InsertValueAtIndex(at as u32, &row) }?;
         }
@@ -131,6 +142,14 @@ fn choices(target: &ICoreWebView2ContextMenuTarget, private: bool) -> Result<Vec
         // SAFETY: `read_string` passes a valid out pointer.
         let words = read_string(|out| unsafe { target.SelectionText(out) })?;
         choices.extend(words_of(&words).map(MenuChoice::Search));
+        // What is typed into a field, and above all a password, stays there.
+        // SAFETY: `read_bool` passes a valid out pointer.
+        let typed = read_bool(|out| unsafe { target.IsEditable(out) })?;
+        let is_text = kind == COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_SELECTED_TEXT;
+        if !private && !typed && is_text && words.chars().any(|it| !it.is_whitespace()) {
+            let fits = words.chars().nth(MOST_GIVEN).is_none();
+            choices.push(MenuChoice::Give(fits.then_some(words)));
+        }
     }
     Ok(choices)
 }
@@ -139,9 +158,10 @@ fn row(
     environment: &ICoreWebView2Environment9,
     id: ViewId,
     choice: MenuChoice,
+    label: &str,
     events: &ViewEvents,
 ) -> Result<ICoreWebView2ContextMenuItem> {
-    let label = HSTRING::from(label(&choice));
+    let label = HSTRING::from(label);
     let kind = COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND;
     // SAFETY: The label outlives the call, and a row may have no picture.
     let row = unsafe { environment.CreateContextMenuItem(&label, None::<&IStream>, kind) }?;
@@ -156,8 +176,13 @@ fn row(
     Ok(row)
 }
 
-fn label(choice: &MenuChoice) -> String {
+fn label(choice: &MenuChoice, helper: &str) -> String {
     match choice {
+        MenuChoice::Give(_) => {
+            // The user may have given it any name.
+            let name: String = helper.chars().filter(|it| !it.is_control()).collect();
+            format!("Give to {}", name.replace('&', "&&"))
+        }
         MenuChoice::OpenLink(_) => "Open link in new tab".into(),
         MenuChoice::OpenPrivately(_) => "Open link in private window".into(),
         MenuChoice::OpenPicture(_) => "Open image in new tab".into(),
@@ -218,8 +243,15 @@ mod tests {
     }
 
     #[test]
+    fn the_helper_has_the_name_that_the_user_chose() {
+        let give = MenuChoice::Give(None);
+        assert_eq!(label(&give, "Bo"), "Give to Bo");
+        assert_eq!(label(&give, "R&B\t\0"), "Give to R&&B");
+    }
+
+    #[test]
     fn a_row_shows_a_short_line() {
-        let search = |words: &str| label(&MenuChoice::Search(words_of(words).unwrap()));
+        let search = |words: &str| label(&MenuChoice::Search(words_of(words).unwrap()), "");
         assert_eq!(search(" cats\n&\tdogs\0"), "Search for “cats && dogs”");
         assert_eq!(
             search("one two three four five six seven eight"),

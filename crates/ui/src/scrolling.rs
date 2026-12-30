@@ -159,6 +159,34 @@ impl Smooth {
         .size_full()
     }
 
+    /// Only shows that there is more, and where one is. Beside rows with buttons of their own, a bar
+    /// that takes the mouse would be in the way.
+    pub fn mark(&self, theme: &'static Theme) -> impl IntoElement + use<> {
+        let state = self.clone();
+        canvas(
+            |_, _, _| {},
+            move |area, (), window, _| {
+                if state.most() <= 0. {
+                    return;
+                }
+                let list = state.0.handle.bounds();
+                let (top, high) = thumb(list.size.height.into(), state.most(), state.at());
+                let place = Bounds::new(
+                    point(area.right() - px(THIN + 2.), list.top() + px(top + 2.)),
+                    size(px(THIN), px((high - 4.).max(1.))),
+                );
+                let color = Rgba {
+                    a: if theme.is_high_contrast() { 1. } else { 0.35 },
+                    ..theme.muted
+                };
+                let round = px(THIN / 2.).min(theme.shape.radius);
+                window.paint_quad(fill(place, color).corner_radii(round));
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+
     /// Takes the wheel over the page, and nothing else.
     pub fn wheel(&self, tell: impl Fn(&(), &mut Window, &mut App) + 'static) -> impl IntoElement {
         let (before, state) = (self.clone(), self.clone());

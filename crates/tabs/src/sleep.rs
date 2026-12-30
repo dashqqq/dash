@@ -60,6 +60,8 @@ pub enum KeepAwake {
     DevTools,
     Pinned,
     Site,
+    /// Keys that work in other programs belong to its video.
+    Steered,
 }
 
 /// What the user must know before "Sleep now" does what they asked for.
@@ -144,6 +146,7 @@ pub(crate) struct Sleep {
     call: bool,
     downloads: u32,
     devtools: bool,
+    steered: bool,
     /// For a window opened by a page: whether they can still reach each other.
     linked: Option<bool>,
 }
@@ -229,7 +232,10 @@ impl Tabs {
             Audio::Playing => true,
             Audio::StoppedAt(at) => self.now.saturating_sub(at) < AFTER_AUDIO,
         };
-        if sounding && !sleep.asked {
+        // This is what the user did, and it stays when the sound ends.
+        if sleep.steered && !sleep.asked {
+            Some(KeepAwake::Steered)
+        } else if sounding && !sleep.asked {
             Some(KeepAwake::Audio)
         } else if sleep.capture.is_any() && !sleep.agreed {
             Some(KeepAwake::Capture)
@@ -617,6 +623,13 @@ impl Tabs {
 
     pub fn devtools_opened(&mut self, id: TabId) {
         self.update_sleep(id, |sleep| sleep.devtools = true);
+    }
+
+    /// The tab with the video that the user steers from another program. Never more than one.
+    pub fn set_steered(&mut self, id: Option<TabId>) {
+        for tab in &mut self.list {
+            tab.sleep.steered = Some(tab.id) == id;
+        }
     }
 
     /// No developer tools are open for any tab.

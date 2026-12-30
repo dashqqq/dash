@@ -225,6 +225,45 @@ pub struct FilmSource {
 /// What `LookAtFilm` found: the address, whether it is one file, and what there is.
 pub type FilmOffers = (String, bool, Vec<video::save::Offer>);
 
+/// For the one video that the user has chosen to steer from another program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgainCommand {
+    /// Takes the only video that the page has begun.
+    Arm,
+    /// The last ten seconds once more. If it is paused, it pauses again where it was.
+    Again,
+    /// Pause, or play.
+    Toggle,
+    Stop,
+}
+
+/// What comes of it later.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Again {
+    /// It has paused again, so many seconds behind the place.
+    Shown { from: f64, to: f64, over: f64 },
+    /// The page may not play it by itself. It stands where it was.
+    Denied,
+    /// This video is over, or another one has taken its place.
+    Gone,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgainTrouble {
+    /// Nothing of it is touched.
+    Ad,
+    Loading,
+    /// It stands at its start.
+    Start,
+    None,
+    /// It is not clear which one is meant.
+    Several,
+    Protected,
+    /// It cannot go back.
+    Live,
+    Gone,
+}
+
 /// A film that is made from pieces.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Film {
@@ -509,6 +548,8 @@ pub enum EngineCommand {
         private: bool,
     },
     View(ViewId, ViewCommand),
+    /// Who takes selected steps in the menu of a page, by name. At first nobody does.
+    Helper(Option<String>),
     /// Only with `EngineOptions::guarded`.
     Guard(Guard),
     /// The user has agreed to this site on their own network.
@@ -666,6 +707,8 @@ pub enum ViewCommand {
     Check,
     /// Answered by `ScrollRead`.
     ReadScroll,
+    /// The few words that are selected, for a search in the page. Answered by `WordsRead`.
+    ReadWords,
     /// What the page shows, or only what is selected. Answered by `PageRead`.
     ReadPage {
         selected: bool,
@@ -691,6 +734,10 @@ pub enum ViewCommand {
     WatchVideo,
     /// Answered by `ColorsRead`.
     ReadColors,
+    /// Answered by `AgainDone`, and later perhaps by `AgainTold`.
+    Again(AgainCommand),
+    /// How the video stands, answered by `AgainStands`. For tests.
+    AskAgain,
     /// Answers the page's "Leave this page?" like a button in it. For tests.
     AnswerLeave(bool),
     /// Presses one key: a character, "Backspace" or "Enter". For agents and tests.
@@ -726,6 +773,8 @@ pub enum MenuChoice {
     OpenPicture(String),
     /// Searches for the words that are selected.
     Search(String),
+    /// The selected text for the companion, line by line, or nothing if it is far too much.
+    Give(Option<String>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -818,10 +867,16 @@ pub enum EngineEvent {
     VideoChanged(ViewId, bool),
     /// Any video of some size began to play, also one that nobody watches.
     VideoBegan(ViewId),
+    /// Nothing, or why it did not work.
+    AgainDone(ViewId, AgainCommand, Option<AgainTrouble>),
+    AgainTold(ViewId, Again),
+    AgainStands(ViewId, String),
     /// `None` if there is no video that can be read.
     ColorsRead(ViewId, Option<Colors>),
     /// The page as a tree, for the `markdown` crate. `None` if there is nothing, or the
     /// page does not answer. The page can put anything in it.
+    /// Nothing if there are none, too many, or they are in a field.
+    WordsRead(ViewId, Option<String>),
     PageRead {
         id: ViewId,
         selected: bool,
@@ -985,7 +1040,11 @@ impl EngineEvent {
             | Self::Checked(id, _)
             | Self::VideoChanged(id, _)
             | Self::VideoBegan(id)
+            | Self::AgainDone(id, ..)
+            | Self::AgainTold(id, _)
+            | Self::AgainStands(id, _)
             | Self::ColorsRead(id, _)
+            | Self::WordsRead(id, _)
             | Self::PageRead { id, .. }
             | Self::LoginFilled(id, _)
             | Self::LinksRead(id, _)

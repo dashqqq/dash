@@ -83,6 +83,8 @@ enum Line {
     Graphics,
     /// How it stands with new versions.
     Updates,
+    /// The keys for a video.
+    Steering,
     /// How the tabs are drawn.
     Tabs,
     /// The size of the window, or `None` to maximize it or put it back.
@@ -230,6 +232,7 @@ fn parse(line: &str) -> Option<Line> {
         "tabs" => return Some(Line::Tabs),
         "graphics" => return Some(Line::Graphics),
         "updates" => return Some(Line::Updates),
+        "steering" => return Some(Line::Steering),
         "test-repaint" => return Some(Line::Repaint),
         "test-pointer" => return Some(Line::Pointer(on(word())?)),
         "maximize" => return Some(Line::Resize(None)),
@@ -306,6 +309,18 @@ fn parse(line: &str) -> Option<Line> {
         // Never the real clipboard.
         "checksum" => Control::CheckFile(word()?.parse().ok()?, words.collect()),
         "film" => Control::ShowFilm,
+        "again" => {
+            use engine::AgainCommand;
+            let what = match word()? {
+                "arm" => Some(AgainCommand::Arm),
+                "show" => Some(AgainCommand::Again),
+                "toggle" => Some(AgainCommand::Toggle),
+                "stop" => Some(AgainCommand::Stop),
+                "state" => None,
+                _ => return None,
+            };
+            Control::Again(tab(word())?, what)
+        }
         "links" => Control::ShowLinks,
         "links-of" => Control::FilterLinks(word()?.to_owned()),
         "links-tick" => Control::TickLinks,
@@ -387,6 +402,8 @@ fn read_lines() -> Option<mpsc::UnboundedReceiver<String>> {
         .name("control".into())
         .spawn(move || {
             for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                // .NET puts this mark before the first word on a console with UTF-8.
+                let line = line.trim_start_matches('\u{feff}').to_owned();
                 if sender.unbounded_send(line).is_err() {
                     break;
                 }
@@ -464,6 +481,11 @@ pub fn listen(windows: Windows, cx: &AsyncApp) {
                 Some(Line::Graphics) => {
                     if let Ok(text) = window.update(cx, |view, _, _| view.describe_graphics()) {
                         say(&text);
+                    }
+                }
+                Some(Line::Steering) => {
+                    if let Ok(text) = window.update(cx, |view, _, _| view.describe_steering()) {
+                        say(&format!("steering {text}"));
                     }
                 }
                 Some(Line::Updates) => {
@@ -603,6 +625,7 @@ pub fn report(event: &BrowserEvent) {
         BrowserEvent::HasAlready(id) => format!("file {id} is there already"),
         BrowserEvent::Checked(id, what) => format!("checksum {id} {what}"),
         BrowserEvent::Film(what) => format!("film {what}"),
+        BrowserEvent::Again(what) => format!("again {what}"),
         BrowserEvent::Links(what) => format!("links {what}"),
         BrowserEvent::Logins(what) => format!("vault {what}"),
         BrowserEvent::Markdown(None) => "markdown none".into(),

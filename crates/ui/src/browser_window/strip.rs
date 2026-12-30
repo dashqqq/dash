@@ -4,11 +4,15 @@
 //! The selected tab is always in view, however it got there or whatever changed around
 //! it. Only the user can scroll it away, and the next change brings it back.
 
-use std::time::Duration;
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, MouseMoveEvent, Pixels, Rgba, SharedString, Size, TextAlign,
-    TextRun, Window, canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px,
+    AnyElement, App, Bounds, Context, MouseMoveEvent, Pixels, Rgba, SharedString, Size, Task,
+    TextAlign, TextRun, Window, canvas, div, linear_color_stop, linear_gradient, point, prelude::*,
+    px,
 };
 use tabs::{Tab, TabId};
 
@@ -34,6 +38,50 @@ pub(super) const DRAG: Pixels = px(32.);
 /// How long the pointer rests on a tab before its whole name appears.
 const NAME_AFTER: Duration = Duration::from_millis(450);
 const NAME_WIDEST: Pixels = px(360.);
+
+/// The rows of the sidebar change places only when the pointer has been elsewhere for so long.
+/// Before that somebody may be on the way to one.
+const SETTLED: Duration = Duration::from_millis(1500);
+
+/// Where the rows of the sidebar are.
+#[derive(Default)]
+pub(super) struct Rows {
+    /// Below "Asleep", as it is shown now.
+    low: HashMap<TabId, bool>,
+    over: bool,
+    /// When the pointer was last seen moving in dash's own area.
+    moved: Option<Instant>,
+    timer: Option<Task<()>>,
+}
+
+#[derive(Debug, PartialEq)]
+enum Settled {
+    Yes,
+    WhenThePointerLeaves,
+    In(Duration),
+}
+
+impl Rows {
+    fn settle(&mut self, now: HashMap<TabId, bool>, at: Instant) -> Settled {
+        let rest = self.moved.map(|moved| SETTLED.saturating_sub(at - moved));
+        let rest = rest.filter(|rest| !rest.is_zero());
+        if self.over || rest.is_some() {
+            // New ones find their place, and the others keep theirs.
+            self.low.retain(|id, _| now.contains_key(id));
+            for (&id, &low) in &now {
+                self.low.entry(id).or_insert(low);
+            }
+        } else {
+            self.low = now;
+            return Settled::Yes;
+        }
+        match rest {
+            _ if self.low == now => Settled::Yes,
+            Some(rest) if !self.over => Settled::In(rest),
+            _ => Settled::WhenThePointerLeaves,
+        }
+    }
+}
 
 /// The tabs along the top that are not pinned.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -257,8 +305,8 @@ impl BrowserWindow {
     /// sidebar, a tab that wakes or falls asleep keeps its row, or the next click would hit
     /// another one.
     pub(super) fn is_low(&self, tab: &Tab) -> bool {
-        let held = self.held_rows.as_ref().and_then(|rows| rows.get(&tab.id));
-        held.copied().unwrap_or(tab.is_asleep())
+        let shown = self.rows.low.get(&tab.id).copied();
+        shown.unwrap_or(tab.is_asleep())
     }
 
     /// Notices the pointer over the sidebar. Its rows take the pointer for themselves, so the
@@ -267,19 +315,38 @@ impl BrowserWindow {
         let view = cx.entity();
         let listen = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                let over = bounds.contains(&event.position);
-                if phase.capture() && view.read(cx).held_rows.is_some() != over {
-                    view.update(cx, |this, cx| this.hold_rows(over, cx));
+                if !phase.capture() {
+                    return;
                 }
+                let over = bounds.contains(&event.position);
+                view.update(cx, |this, cx| {
+                    this.rows.moved = Some(Instant::now());
+                    if std::mem::replace(&mut this.rows.over, over) != over {
+                        cx.notify();
+                    }
+                });
             });
         };
         canvas(|_, _, _| {}, listen).absolute().inset_0()
     }
 
-    fn hold_rows(&mut self, over: bool, cx: &mut Context<Self>) {
-        let rows = self.tabs.list().iter().map(|tab| (tab.id, tab.is_asleep()));
-        self.held_rows = over.then(|| rows.collect());
-        cx.notify();
+    /// Whether a tab is above or below "Asleep" changes only while nobody is about to press one.
+    /// Runs before drawing.
+    pub(super) fn settle_rows(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let tabs = self.tabs.list().iter();
+        let now: HashMap<TabId, bool> = tabs.map(|tab| (tab.id, tab.is_asleep())).collect();
+        match self.rows.settle(now, Instant::now()) {
+            Settled::Yes => self.rows.timer = None,
+            Settled::WhenThePointerLeaves => {}
+            Settled::In(rest) => {
+                let timer = cx.background_executor().timer(rest);
+                self.rows.timer = Some(cx.spawn_in(window, async move |this, cx| {
+                    timer.await;
+                    until_free(cx.window_handle(), cx).await;
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                }));
+            }
+        }
     }
 
     // The whole name
@@ -521,6 +588,36 @@ mod tests {
     fn all() -> impl Iterator<Item = (f32, usize)> {
         let rooms = (0..90).map(|step| 60. + step as f32 * 29.);
         rooms.flat_map(|room| [1, 2, 3, 5, 8, 13, 25, 40, 120].map(|count| (room, count)))
+    }
+
+    #[test]
+    fn rows_change_places_only_when_nobody_is_about_to_press_one() {
+        let start = Instant::now();
+        let at = |milliseconds| start + Duration::from_millis(milliseconds);
+        let tabs = |low: &[(u64, bool)]| low.iter().map(|&(id, low)| (TabId(id), low)).collect();
+        let mut rows = Rows::default();
+        assert_eq!(
+            rows.settle(tabs(&[(1, false), (2, true)]), at(0)),
+            Settled::Yes
+        );
+
+        // Over the rows, for as long as it takes. A new one comes, and a closed one goes.
+        (rows.over, rows.moved) = (true, Some(at(0)));
+        let woken = [(2, false), (3, true)];
+        let wait = Settled::WhenThePointerLeaves;
+        assert_eq!(rows.settle(tabs(&woken), at(9000)), wait);
+        assert_eq!(rows.low, tabs(&[(2, true), (3, true)]));
+
+        // It has just left, and may come back.
+        (rows.over, rows.moved) = (false, Some(at(9000)));
+        let rest = Settled::In(Duration::from_millis(500));
+        assert_eq!(rows.settle(tabs(&woken), at(10_000)), rest);
+        assert!(rows.low[&TabId(2)]);
+        assert_eq!(rows.settle(tabs(&woken), at(10_500)), Settled::Yes);
+        assert_eq!(rows.low, tabs(&woken));
+        // Nothing to wait for.
+        rows.moved = Some(at(11_000));
+        assert_eq!(rows.settle(tabs(&woken), at(11_001)), Settled::Yes);
     }
 
     #[test]

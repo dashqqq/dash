@@ -412,6 +412,8 @@ impl BrowserWindow {
                 if let Some(name) = captures.filter(|_| is_small || tab.pinned) {
                     // It matters more than which page it is, and its place tells that.
                     row.child(icon(name, theme.danger))
+                } else if is_small && self.steer.tab() == Some(tab.id) {
+                    row.child(icon(icons::AGAIN, theme.text))
                 } else if is_small && sounds {
                     let name = if tab.muted {
                         icons::MUTED
@@ -476,6 +478,14 @@ impl BrowserWindow {
                     this.change_tab(id, TabAction::Mute(!muted), window, cx);
                 }))
         });
+        let steered = (self.steer.tab() == Some(id)).then(|| {
+            small_button("steered", icons::AGAIN, "Stop video shortcuts", theme)
+                .tab_stop(false)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.stop_steering(None, window, cx);
+                }))
+        });
         let close = small_button("close", icons::CLOSE, "Close tab", theme)
             .tab_stop(false)
             .when(!active, |button| {
@@ -496,6 +506,7 @@ impl BrowserWindow {
             .children(self.perch(tab))
             .children(saved)
             .children(captures.map(|name| icon(name, theme.danger)))
+            .children(steered)
             .children(sound)
             // It covers the end of the name instead of keeping room for itself.
             .child(
@@ -716,6 +727,8 @@ impl BrowserWindow {
                 self.tab_smooth
                     .wheel(cx.listener(|this, (), _, cx| this.tabs_scrolled(cx))),
             )
+            .child(self.tab_smooth.mark(theme))
+            .children(self.guide_paper(theme, window, cx))
             .children(self.sidebar_ledge(theme, cx))
             .child(Self::rows_held(cx))
             .child(self.side_edge(theme, cx))
@@ -955,6 +968,7 @@ impl BrowserWindow {
             .child(reload)
             .child(self.address_field(theme, window, cx))
             .child(div().flex_1())
+            .children(self.guide_button(theme, window, cx))
             .child(self.downloads_button(theme, cx))
             .child(
                 icon_button("menu", icons::MENU, "Menu", theme)
@@ -1092,7 +1106,7 @@ impl BrowserWindow {
         div()
             .absolute()
             .left(ADDRESS_LEFT)
-            .right(ADDRESS_RIGHT + self.beside_toolbar())
+            .right(ADDRESS_RIGHT + self.guide_button_width(window) + self.beside_toolbar())
             .occlude()
             .h(theme::CONTROL)
             .pl(theme::SPACE_2)
@@ -1145,7 +1159,7 @@ impl BrowserWindow {
             .children(star)
     }
 
-    fn bar() -> gpui::Div {
+    pub(super) fn bar() -> gpui::Div {
         div()
             .h(theme::BAR_HEIGHT)
             .w_full()
@@ -1154,6 +1168,19 @@ impl BrowserWindow {
             .items_center()
             .gap(theme::SPACE_2)
             .px(theme::SPACE_3)
+    }
+
+    /// The frame of a field in a bar.
+    pub(super) fn bar_field(focused: bool, theme: &'static Theme) -> gpui::Div {
+        div()
+            .h(px(28.))
+            .px(theme::SPACE_2)
+            .flex()
+            .items_center()
+            .rounded(theme.shape.radius)
+            .bg(theme.raised)
+            .border(theme.shape.edge)
+            .border_color(if focused { theme.accent } else { theme.border })
     }
 
     /// In a narrow window it takes two lines, because its end matters too.
@@ -1190,20 +1217,8 @@ impl BrowserWindow {
             Self::bar()
                 .key_context("FindBar")
                 .child(
-                    div()
+                    Self::bar_field(self.find_focused(window, cx), theme)
                         .w(px(260.))
-                        .h(px(28.))
-                        .px(theme::SPACE_2)
-                        .flex()
-                        .items_center()
-                        .rounded(theme.shape.radius)
-                        .bg(theme.raised)
-                        .border(theme.shape.edge)
-                        .border_color(if self.find_focused(window, cx) {
-                            theme.accent
-                        } else {
-                            theme.border
-                        })
                         .child(self.find_input.clone()),
                 )
                 .child(div().min_w(px(76.)).text_color(theme.muted).child(summary))
@@ -1561,6 +1576,7 @@ impl Render for BrowserWindow {
             Layout::Vertical => self.tab_smooth.step(window),
             Layout::Horizontal => self.strip_smooth.step(window),
         }
+        self.settle_rows(window, cx);
         self.pulse(window, cx);
         self.companion_frame(window, cx);
         self.keep_in_view(window);
@@ -1667,6 +1683,7 @@ impl Render for BrowserWindow {
                         column
                             .child(self.toolbar(theme, window, cx))
                             .children(self.find_bar(theme, window, cx))
+                            .children(self.tab_search_bar(theme, window, cx))
                             .children(self.notice_bar(theme, cx))
                     })
                     .child(self.behind_page(theme, window, cx))

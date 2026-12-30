@@ -4,6 +4,9 @@
 use std::{path::Path, time::Duration};
 
 use anyhow::{Context, Result, ensure};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_SHIFT,
+};
 
 use crate::{
     Profile,
@@ -80,6 +83,13 @@ impl Desk {
         Ok(())
     }
 
+    /// One thing that dash says of itself.
+    fn looks(&mut self, about: &str, what: &'static str, wanted: &'static str) -> Result<()> {
+        let seen = self.test.is(about)?;
+        self.check(what, seen, wanted);
+        Ok(())
+    }
+
     fn there(&self, name: &str) -> Result<bool> {
         Ok(self.hand.look(name)?.is_some())
     }
@@ -100,7 +110,7 @@ impl Desk {
 pub fn run(port: u16) -> Result<()> {
     crate::KEYBOARD.store(true, std::sync::atomic::Ordering::Relaxed);
     type Part = fn(u16) -> Result<Checks>;
-    let parts: [(&str, Part); 48] = [
+    let parts: [(&str, Part); 55] = [
         ("probe", probe),
         ("menus", menus),
         ("lists", lists),
@@ -112,6 +122,9 @@ pub fn run(port: u16) -> Result<()> {
         ("passwords", passwords),
         ("keys", keys),
         ("shortcuts", shortcuts),
+        ("tab-search", tab_search),
+        ("find-words", find_words),
+        ("guide", guide),
         ("zoom", zoom),
         ("closed", closed),
         ("own-pages", own_pages),
@@ -126,6 +139,9 @@ pub fn run(port: u16) -> Result<()> {
         ("saving", saving),
         ("quick", quick),
         ("after-page", after_page),
+        ("woken", woken),
+        ("woken-real", woken_real),
+        ("woken-usual", woken_usual),
         ("back-forward", back_forward),
         ("reload-crashed", reload_crashed),
         ("sleeping", sleeping),
@@ -142,6 +158,7 @@ pub fn run(port: u16) -> Result<()> {
         ("tools", tools),
         ("leaving", leaving),
         ("private", private),
+        ("private-list", private_list),
         ("notices", notices),
         ("lit", lit),
         ("rows", rows),
@@ -744,6 +761,343 @@ fn shortcuts(port: u16) -> Result<Checks> {
     it.test.log.quiet(&it.test.dash, 500);
     let tabs = it.test.is("tab ")?;
     it.check("Ctrl+T after Close", tabs, "tab 6 of 5");
+    desk.end()
+}
+
+impl Desk {
+    /// Presses these letters, as somebody types them.
+    fn types(&mut self, text: &str) -> Result<()> {
+        for letter in text.bytes() {
+            self.hand.key(letter.to_ascii_uppercase().into())?;
+        }
+        self.test.log.quiet(&self.test.dash, 350);
+        Ok(())
+    }
+
+    /// Whether the open list has a row that begins like this.
+    fn lists(&mut self, what: &'static str, row: &str, wanted: &'static str) -> Result<()> {
+        let there = self.hand.look(row)?.is_some();
+        self.check(what, there.to_string(), wanted);
+        Ok(())
+    }
+}
+
+/// "Find a tab", with the keyboard and with the mouse.
+fn tab_search(port: u16) -> Result<Checks> {
+    let mut desk = Desk::new(port, &["story", "links", "article", "story", "plain"])?;
+    let it = &mut desk;
+    let both = [VK_CONTROL.0, VK_SHIFT.0];
+    let a = b'A'.into();
+    it.test.run(&["companion off", "tasks"])?;
+    it.hand.press("Sleep: links")?;
+    it.has_slept(2)?;
+    it.test.run(&["select 3", "focus-page"])?;
+    it.test.log.quiet(&it.test.dash, 800);
+    it.hand.chord(&both, a)?;
+    it.test.log.quiet(&it.test.dash, 700);
+    it.looks("focus", "the field has the keyboard", "focus tab search")?;
+    it.lists("the present tab", "row:Article", "true")?;
+    it.lists("one that sleeps", "row:links", "true")?;
+    picture(it, "tab-search")?;
+    it.types("sto")?;
+    it.lists("what does not fit is gone", "row:links", "false")?;
+    it.lists("what fits stays", "row:A story", "true")?;
+    picture(it, "tab-search-words")?;
+    // The second of two with the same name. Then the marked one closes, and no other is meant.
+    it.hand.key(VK_DOWN.0)?;
+    it.test.run(&["close 4"])?;
+    it.test.log.quiet(&it.test.dash, 500);
+    it.looks("tab ", "looking has changed nothing", "tab 3 of 5")?;
+    it.hand.key(VK_RETURN.0)?;
+    it.test.log.quiet(&it.test.dash, 700);
+    it.looks("tab ", "Enter goes to the one that is left", "tab 1 of 5")?;
+    it.looks("focus", "and the page has the keyboard", "focus page")?;
+    it.check("the other still sleeps", it.test.log.depth(2), "unloaded");
+
+    it.hand.chord(&both, a)?;
+    it.test.log.quiet(&it.test.dash, 600);
+    it.types("xyz")?;
+    it.lists("nothing fits", "No tab with these words", "true")?;
+    it.hand.key(VK_RETURN.0)?;
+    it.test.log.quiet(&it.test.dash, 700);
+    it.looks("tab ", "Enter opens nothing then", "tab 1 of 5")?;
+    let at = it.test.is("at ")?;
+    it.check(
+        "and searches nothing",
+        at.ends_with("/story").to_string(),
+        "true",
+    );
+    it.hand.key(VK_ESCAPE.0)?;
+    it.test.log.quiet(&it.test.dash, 500);
+    it.looks("focus", "Escape goes back to the page", "focus page")?;
+    it.looks("menu", "and the list is gone", "menu false")?;
+
+    it.hand.press("button:Menu")?;
+    it.hand.press("row:Find a tab")?;
+    it.test.log.quiet(&it.test.dash, 600);
+    it.types("lin")?;
+    it.check("typing wakes nothing", it.test.log.depth(2), "unloaded");
+    it.hand.press("row:links")?;
+    it.test.log.quiet(&it.test.dash, 1500);
+    it.looks("tab ", "a press on a row goes there", "tab 2 of 5")?;
+    it.check("and wakes it", it.test.log.depth(2), "awake");
+
+    // A private window has only its own tabs, and the normal one never shows them.
+    it.test.tell("private-window")?;
+    it.test.wait("private window")?;
+    it.test.tell("private open HERE/article?hidden")?;
+    it.test.log.quiet(&it.test.dash, 2500);
+    it.hand.chord(&both, a)?;
+    it.test.log.quiet(&it.test.dash, 600);
+    it.types("sto")?;
+    it.lists("no normal tab in a private window", "row:A story", "false")?;
+    desk.end()
+}
+
+impl Desk {
+    /// Selects something on the page of steps, and presses "Give to" in the engine's own menu.
+    fn gives(&mut self, button: &str, at: &str, name: &str) -> Result<bool> {
+        self.hand.press(button)?;
+        self.test.log.quiet(&self.test.dash, 300);
+        self.hand.press_with(at, Button::Right)?;
+        std::thread::sleep(Duration::from_millis(900));
+        let rows = self.hand.page_menu()?;
+        let there = rows.iter().any(|it| it.name.starts_with("Give to"));
+        if there {
+            self.hand.press_page_row(&format!("Give to {name}"))?;
+        } else {
+            println!(
+                "  {button}: {:?}",
+                rows.iter().map(|it| &it.name).collect::<Vec<_>>()
+            );
+            self.hand.key(VK_ESCAPE.0)?;
+        }
+        self.test.log.quiet(&self.test.dash, 700);
+        Ok(there)
+    }
+
+    /// Presses a button of the paper.
+    fn does(&mut self, name: &str) -> Result<()> {
+        self.hand.press(name)?;
+        self.test.log.quiet(&self.test.dash, 500);
+        Ok(())
+    }
+}
+
+/// "Give to Bo": steps from the menu of a real page, on the paper of the companion.
+fn guide(port: u16) -> Result<Checks> {
+    let mut desk = Desk::new(port, &["steps", "story"])?;
+    let it = &mut desk;
+    it.test.run(&["companion cat", "select 1", "focus-page"])?;
+    it.test.log.quiet(&it.test.dash, 1200);
+    for (button, at) in [
+        ("A field", "typed here"),
+        ("A password", "secret"),
+        ("An editor", "written here"),
+    ] {
+        let there = it.gives(button, at, "Bo")?;
+        it.check("nothing from a field", there.to_string(), "false");
+    }
+    it.gives("Too many", "line 5", "Bo")?;
+    it.looks("guide", "31 steps are too many", "guide none")?;
+    it.lists("and it says so", "Too much at once", "true")?;
+    it.gives("Too long", "ééé", "Bo")?;
+    it.looks("guide", "501 letters are too many", "guide none")?;
+    picture(it, "guide-refused")?;
+
+    it.gives("Four", "Open the case", "Bo")?;
+    it.looks("guide", "four lines", "guide 1 of 4")?;
+    it.looks("focus", "the page keeps the keyboard", "focus page")?;
+    picture(it, "guide-first")?;
+    it.lists("the first of them", "Open the case.", "true")?;
+    // The page goes, and the paper stays.
+    it.test.run(&["close 1"])?;
+    it.test.log.quiet(&it.test.dash, 900);
+    it.does("Done")?;
+    it.looks("guide", "the next", "guide 2 of 4")?;
+    let seen = it.hand.look("Take <b>it</b> out & look.")?.is_some();
+    it.check("markup is only text", seen.to_string(), "true");
+    picture(it, "guide-second")?;
+    for (number, other) in ["red-panda", "rhino", "owl", "cat"].into_iter().enumerate() {
+        it.test.run(&[&format!("companion {other}")])?;
+        it.test.log.quiet(&it.test.dash, 900);
+        it.looks("guide", "another companion takes it", "guide 2 of 4")?;
+        picture(it, &format!("guide-animal-{number}"))?;
+    }
+    it.does("Back")?;
+    it.looks("guide", "back", "guide 1 of 4")?;
+    it.does("Fold the paper")?;
+    it.looks("guide", "folded", "guide 1 of 4 folded")?;
+    picture(it, "guide-folded")?;
+    it.does("Show the step")?;
+    it.looks("guide", "and open again", "guide 1 of 4")?;
+
+    // Others come while it is not finished.
+    it.test.run(&["open HERE/steps"])?;
+    it.test.log.quiet(&it.test.dash, 1200);
+    it.gives("One", "Only this", "Bo")?;
+    it.looks(
+        "guide",
+        "the old ones stay until it is agreed",
+        "guide 1 of 4",
+    )?;
+    picture(it, "guide-replace")?;
+    it.does("Keep them")?;
+    it.looks("guide", "kept", "guide 1 of 4")?;
+    for _ in 0..3 {
+        it.does("Done")?;
+    }
+    it.does("Finish")?;
+    it.looks("guide", "finished", "guide All done")?;
+    picture(it, "guide-finished")?;
+    it.does("Again")?;
+    it.looks("guide", "again", "guide 1 of 4")?;
+    it.gives("One", "Only this", "Bo")?;
+    it.does("Replace them")?;
+    it.looks("guide", "a single line", "guide Note")?;
+    picture(it, "guide-one")?;
+
+    // The companion does not go with the steps unasked.
+    it.test.run(&["companion off"])?;
+    it.test.log.quiet(&it.test.dash, 600);
+    it.looks("guide", "asked before it goes", "guide Note")?;
+    picture(it, "guide-home")?;
+    it.does("Send home and forget them")?;
+    it.looks("guide", "gone with it", "guide none")?;
+    let there = it.gives("One", "Only this", "Bo")?;
+    it.check("nobody is there to take it", there.to_string(), "false");
+    it.test.run(&["companion cat"])?;
+    it.test.log.quiet(&it.test.dash, 800);
+
+    // No room for a paper: a button, and its menu.
+    for (what, change, back) in [
+        ("tabs at the top", "layout", "layout"),
+        ("a low window", "resize 1000 440", "resize 1000 700"),
+    ] {
+        it.gives("Four", "Open the case", "Bo")?;
+        it.test.run(&[change])?;
+        it.test.log.quiet(&it.test.dash, 900);
+        println!("  {what}");
+        it.does("Steps from Bo, 1 of 4")?;
+        picture(it, &format!("guide-menu-{}", what.replace(' ', "-")))?;
+        it.does("row:Done")?;
+        it.looks("guide", "by the menu", "guide 2 of 4")?;
+        it.looks("menu", "which stays", "menu true")?;
+        // With the keyboard alone. Closed and opened again, no row is marked.
+        it.does("Steps from Bo, 2 of 4")?;
+        it.looks("menu", "the button closes it", "menu false")?;
+        it.does("Steps from Bo, 2 of 4")?;
+        it.hand.key(VK_DOWN.0)?;
+        it.hand.key(VK_RETURN.0)?;
+        it.test.log.quiet(&it.test.dash, 500);
+        it.looks("guide", "and with the keyboard", "guide 3 of 4")?;
+        it.does("row:Clear")?;
+        it.looks("guide", "cleared", "guide none")?;
+        it.looks("menu", "and closed", "menu false")?;
+        it.test.run(&[back, "focus-page"])?;
+        it.test.log.quiet(&it.test.dash, 900);
+    }
+
+    it.gives("Four", "Open the case", "Bo")?;
+    it.test.run(&["delete-history"])?;
+    it.test.log.quiet(&it.test.dash, 700);
+    it.looks("guide", "deleting everything takes it too", "guide none")?;
+    it.test.tell("private-window")?;
+    it.test.wait("private window")?;
+    it.test.tell("private open HERE/steps")?;
+    it.test.log.quiet(&it.test.dash, 2500);
+    let there = it.gives("One", "Only this", "Bo")?;
+    it.check("not in a private window", there.to_string(), "false");
+    let Desk {
+        home, test, checks, ..
+    } = desk;
+    test.end(&home.0)?;
+    let mut checks = checks;
+    let mut scan = crate::private::Scan::default();
+    scan.look(&home.0, "/story", "Take <b>it</b> out")?;
+    println!(
+        "  has the page: {:?}, the steps: {:?}",
+        scan.normal, scan.private
+    );
+    let finds = !scan.normal.is_empty();
+    checks.push(("what is saved is found", finds.to_string(), "true"));
+    let nowhere = scan.private.is_empty();
+    checks.push(("the steps are written nowhere", nowhere.to_string(), "true"));
+    Ok(checks)
+}
+
+fn picture(it: &Desk, name: &str) -> Result<()> {
+    if let Some(folder) = std::env::var_os("DASH_TEST_PICTURES") {
+        let (wide, dots) = it.hand.whole_picture()?;
+        let file = std::path::Path::new(&folder).join(format!("{name}.bmp"));
+        crate::pictures::save(&file, wide, &dots)?;
+    }
+    Ok(())
+}
+
+/// Ctrl+F looks for the words that are selected, but never for what is in a field.
+fn find_words(port: u16) -> Result<Checks> {
+    let mut desk = Desk::new(port, &["story", "words"])?;
+    let it = &mut desk;
+    const F: u16 = b'F' as u16;
+    it.test.run(&["companion off", "select 1", "focus-page"])?;
+    it.test.log.quiet(&it.test.dash, 800);
+    it.hand.ctrl_key(F)?;
+    it.test.log.quiet(&it.test.dash, 900);
+    it.looks(
+        "looks for",
+        "the selected words",
+        "looks for Only this part.",
+    )?;
+    it.looks("found", "are found", "found 1 of 1")?;
+    it.looks("focus", "the field has the keyboard", "focus find")?;
+    picture(it, "find-words")?;
+    // They are marked, so typing replaces them.
+    it.types("one")?;
+    it.test.log.quiet(&it.test.dash, 500);
+    it.looks("looks for", "typing replaces them", "looks for one")?;
+    it.hand.key(VK_ESCAPE.0)?;
+    it.test.log.quiet(&it.test.dash, 500);
+    it.looks("focus", "Escape goes back to the page", "focus page")?;
+
+    it.test.run(&["select 2", "focus-page"])?;
+    it.test.log.quiet(&it.test.dash, 600);
+    for (button, what, wanted) in [
+        (
+            "Nothing",
+            "without a selection the last one",
+            "looks for one",
+        ),
+        ("Two lines", "not two lines", "looks for one"),
+        ("Password", "never a password", "looks for one"),
+        ("Field", "nor what is in a field", "looks for one"),
+        ("Editor", "nor in an editor", "looks for one"),
+        ("Long", "nor half a page", "looks for one"),
+        ("A few", "but a few words", "looks for blue door"),
+    ] {
+        it.hand.press(button)?;
+        it.test.log.quiet(&it.test.dash, 300);
+        it.hand.ctrl_key(F)?;
+        it.test.log.quiet(&it.test.dash, 700);
+        it.looks("looks for", what, wanted)?;
+        println!("  {button}: {}", it.test.is("found")?);
+        it.hand.key(VK_ESCAPE.0)?;
+        it.test.log.quiet(&it.test.dash, 300);
+    }
+    // Two times the same key, while the bar is open.
+    it.hand.press("A few")?;
+    it.hand.ctrl_key(F)?;
+    it.test.log.quiet(&it.test.dash, 700);
+    it.looks("found", "both are counted", "found 1 of 2")?;
+    let shown = it.test.is("shown")?;
+    let clean = !shown.contains("blue") && !it.test.is("words")?.contains("blue");
+    it.check("no other field has them", clean.to_string(), "true");
+    let copied = it.test.is("copied")?;
+    it.check(
+        "nor what is copied",
+        copied.contains("blue").to_string(),
+        "false",
+    );
     desk.end()
 }
 
@@ -1742,6 +2096,228 @@ fn everyday_keys(port: u16) -> Result<Checks> {
     Ok(checks)
 }
 
+/// A press wakes a tab, and the next one goes to the title bar, with nothing in the page between.
+/// Calm presses, and ones that are over before dash has seen them.
+fn woken(port: u16) -> Result<Checks> {
+    let mut desk = Desk::new(port, &["article", "story"])?;
+    let it = &mut desk;
+    let mut lost = Vec::new();
+    for company in ["on", "off"] {
+        it.test.run(&[&format!("companion {company}")])?;
+        for depth in ["suspended", "unloaded"] {
+            for wait in [20, 300, 1500] {
+                for what in ["button:Menu", "Maximize"] {
+                    for quick in [true, false] {
+                        it.test.run(&["select 1"])?;
+                        it.test.log.quiet(&it.test.dash, 300);
+                        it.test.run(&["sleep 2"])?;
+                        if depth == "unloaded" {
+                            it.test.log.quiet(&it.test.dash, 300);
+                            it.test.run(&["sleep 2"])?;
+                        }
+                        it.test.log.quiet(&it.test.dash, 600);
+                        let (x, y) = it.hand.find(what)?.middle();
+                        let was = it.hand.shape()?;
+                        let tab = it.hand.find("tab:A story")?.middle();
+                        if quick {
+                            it.hand.arrive(tab.0, tab.1, Button::Left, 1)?;
+                        } else {
+                            it.hand.press_at(tab.0, tab.1, Button::Left)?;
+                        }
+                        std::thread::sleep(Duration::from_millis(wait));
+                        match (quick, what) {
+                            (true, "Maximize") => it.hand.arrive_button(x, y)?,
+                            (true, _) => drop(it.hand.arrive(x, y, Button::Left, 1)?),
+                            _ => drop(it.hand.press_at(x, y, Button::Left)?),
+                        }
+                        it.test.log.quiet(&it.test.dash, 700);
+                        let works = match what {
+                            "Maximize" => it.hand.shape()? != was,
+                            _ => it.test.is("menu")? == "menu true",
+                        };
+                        let case = format!("{company} {depth} {wait} {what} quick {quick}");
+                        println!("{case}: {works}, {}", it.test.is("tab ")?);
+                        if !works {
+                            lost.push(case);
+                        }
+                        it.test.run(&["keys escape"])?;
+                        it.hand.show_normal()?;
+                        it.test.log.quiet(&it.test.dash, 300);
+                    }
+                }
+            }
+        }
+    }
+    it.check("presses that were lost", lost.join(", "), "");
+    desk.end()
+}
+
+/// How long the pointer rests on the tab, in milliseconds: DASH_TEST_WAITS, with commas.
+fn waits() -> Vec<u64> {
+    let wanted = std::env::var("DASH_TEST_WAITS").unwrap_or_else(|_| "300,1500,5000".into());
+    wanted.split(',').filter_map(|it| it.parse().ok()).collect()
+}
+
+/// As `woken`, with the mouse of this PC, because Windows itself then says what is pressed, active
+/// and has the keyboard. Only when asked for by name, and only while nobody uses the PC.
+fn woken_real(port: u16) -> Result<Checks> {
+    if std::env::var("DASH_TEST_REAL_MOUSE").is_err() {
+        println!("left out: set DASH_TEST_REAL_MOUSE while nobody uses this PC");
+        return Ok(Checks::default());
+    }
+    crate::hand::nobody_is_here()?;
+    let mut desk = Desk::new(
+        port,
+        &["article", "story", "video", "scroll", "basics", "plain"],
+    )?;
+    let it = &mut desk;
+    let (mut last, mut lost, mut good) = (None, Vec::new(), 0);
+    // Others sleep too, so that the list has its lower part all the time.
+    for number in [4, 5, 6] {
+        it.test.run(&[&format!("sleep-anyway {number}")])?;
+        it.test.log.quiet(&it.test.dash, 300);
+        it.test.run(&[&format!("sleep-anyway {number}")])?;
+    }
+    let depths = std::env::var("DASH_TEST_DEPTHS").unwrap_or_else(|_| "unloaded".into());
+    for depth in depths.split(',') {
+        for wait in waits() {
+            for beside in [true, false] {
+                for (number, name) in [(2, "tab:A story"), (3, "tab:video")] {
+                    for scrolls in [false, true] {
+                        for what in ["button:Menu", "Maximize"] {
+                            it.test.run(&["select 1"])?;
+                            it.test.log.quiet(&it.test.dash, 300);
+                            let deep = ["awake", "suspended", "unloaded"];
+                            for _ in 0..deep.iter().position(|it| *it == depth).unwrap_or(0) {
+                                it.test.run(&[&format!("sleep-anyway {number}")])?;
+                                it.test.log.quiet(&it.test.dash, 400);
+                            }
+                            let (x, y) = it.hand.find(what)?.middle();
+                            let was = it.hand.shape()?;
+                            // The page with the video renames itself while it plays.
+                            let renamed = it.hand.look("tab:clicked ")?.is_some();
+                            let name = if number == 3 && renamed {
+                                "tab:clicked "
+                            } else {
+                                name
+                            };
+                            let tab = it.hand.find(name)?.middle();
+                            it.hand.real_press(tab.0, tab.1, &mut last)?;
+                            std::thread::sleep(Duration::from_millis(wait));
+                            if scrolls {
+                                it.hand.real_wheel(x - 300, y + 400, &mut last)?;
+                                std::thread::sleep(Duration::from_millis(300));
+                            }
+                            it.hand.real_press(x, y, &mut last)?;
+                            it.test.log.quiet(&it.test.dash, 700);
+                            let works = match what {
+                                "Maximize" => it.hand.shape()? != was,
+                                _ => it.test.is("menu")? == "menu true",
+                            };
+                            let case = format!(
+                                "{depth} {wait} {what} {name}, scrolls {scrolls}, tabs beside {beside}"
+                            );
+                            println!("{case}: {works}, {}", it.test.is("tab ")?);
+                            if works {
+                                good += 1;
+                            } else {
+                                lost.push(case);
+                            }
+                            it.test.run(&["keys escape"])?;
+                            it.hand.show_normal()?;
+                            it.test.log.quiet(&it.test.dash, 300);
+                        }
+                    }
+                }
+                it.test.run(&["layout"])?;
+                it.test.log.quiet(&it.test.dash, 500);
+            }
+        }
+    }
+    println!("{good} presses worked");
+    it.check("presses that were lost", lost.join(", "), "");
+    desk.end()
+}
+
+/// As `woken_real`, but dash is started as a user does it, without any test mode, and its tabs have
+/// slept since the last time. Another window comes to the front in between: never, right before the
+/// second press, or right after the first one.
+fn woken_usual(port: u16) -> Result<Checks> {
+    if std::env::var("DASH_TEST_REAL_MOUSE").is_err() {
+        println!("left out: set DASH_TEST_REAL_MOUSE while nobody uses this PC");
+        return Ok(Checks::default());
+    }
+    crate::hand::nobody_is_here()?;
+    let mut desk = Desk::new(
+        port,
+        &["article", "story", "calm", "article", "story", "calm"],
+    )?;
+    desk.test.tell("select 1")?;
+    desk.test.log.quiet(&desk.test.dash, 1500);
+    desk.test.tell("quit")?;
+    desk.test.dash.ended_within(Duration::from_secs(20))?;
+    let data = desk.test.dash.running.profile.0.clone();
+    let mut checks = Checks::new();
+    let (mut last, mut lost) = (None, Vec::new());
+    let other = crate::hand::Other::new(1500, 60)?;
+    let program = std::env::current_exe()?.with_file_name("dash.exe");
+    let order = std::env::var("DASH_TEST_LEAVES").unwrap_or_else(|_| "never,late,early".into());
+    for leaves in order.split(',') {
+        for wait in waits() {
+            for what in ["button:Menu", "Close"] {
+                let mut dash = std::process::Command::new(&program)
+                    .args(["--mute", "--profile"])
+                    .arg(&data)
+                    .spawn()?;
+                std::thread::sleep(Duration::from_secs(4));
+                let hand = crate::hand::Hand::new(dash.id())?;
+                let result = (|| -> Result<bool> {
+                    let (x, y) = hand.find(what)?.middle();
+                    let tab = hand.find("tab:A story")?.middle();
+                    hand.real_press(tab.0, tab.1, &mut last)?;
+                    if leaves == "early" {
+                        // Before the page is there and gets the keyboard.
+                        std::thread::sleep(Duration::from_millis(20));
+                        hand.real_press_on(&other, &mut last)?;
+                    }
+                    std::thread::sleep(Duration::from_millis(wait));
+                    if leaves == "late" {
+                        hand.real_press_on(&other, &mut last)?;
+                        std::thread::sleep(Duration::from_millis(300));
+                    }
+                    let front = hand.is_in_front()?;
+                    hand.real_press(x, y, &mut last)?;
+                    std::thread::sleep(Duration::from_millis(1500));
+                    println!("in front before: {front}");
+                    Ok(match what {
+                        "Close" => dash.try_wait()?.is_some(),
+                        _ => {
+                            hand.look("button:Settings")?.is_some()
+                                || hand.look("Settings")?.is_some()
+                        }
+                    })
+                })();
+                let case = format!("leaves {leaves} {wait} {what}");
+                println!("{case}: {result:?}");
+                if !matches!(result, Ok(true)) {
+                    lost.push(case);
+                }
+                if dash.try_wait()?.is_none() {
+                    hand.close()?;
+                    std::thread::sleep(Duration::from_millis(1500));
+                    if dash.try_wait()?.is_none() {
+                        dash.kill()?;
+                    }
+                }
+                dash.wait()?;
+                result?;
+            }
+        }
+    }
+    checks.push(("presses that were lost", lost.join(", "), ""));
+    Ok(checks)
+}
+
 /// The keys for back and forward in a page, again and again, and how long the page takes.
 fn back_forward(port: u16) -> Result<Checks> {
     let mut desk = Desk::new(port, &["basics"])?;
@@ -2356,6 +2932,57 @@ fn saving(port: u16) -> Result<Checks> {
     it.test.log.quiet(&it.test.dash, 700);
     it.hand.press("Cancel download")?;
     it.test.log.quiet(&it.test.dash, 700);
+    desk.end()
+}
+
+/// The engine's own list in a private window knows nothing of the normal one, and the other way
+/// round.
+fn private_list(port: u16) -> Result<Checks> {
+    let mut desk = Desk::new(port, &["article"])?;
+    let it = &mut desk;
+    let waits = |it: &mut Desk, time| it.test.log.quiet(&it.test.dash, time);
+    it.test.run(&["companion off"])?;
+    // Waits for the held program, and lets the engine ask about it.
+    let asks = |it: &mut Desk, window: &str, own: &str, other: &str| -> Result<(bool, bool)> {
+        it.test.tell(&format!("{window}go HERE/get/{own}"))?;
+        waits(it, 2500);
+        it.test.tell(&format!("{window}downloads"))?;
+        waits(it, 1000);
+        it.hand.press("Show the safety warning")?;
+        let (mut has_own, mut has_other) = (false, false);
+        for _ in 0..12 {
+            waits(it, 300);
+            let names = it.hand.engine_names()?;
+            has_own |= names.iter().any(|it| it.contains(own));
+            has_other |= names.iter().any(|it| it.contains(other));
+        }
+        Ok((has_own, has_other))
+    };
+    let (own, _) = asks(it, "", "of-normal.held.exe", "of-private.held.exe")?;
+    it.check("a normal window shows its own", own.to_string(), "true");
+    it.test.run(&["downloads"])?;
+    waits(it, 700);
+    it.hand.press("Cancel download")?;
+    // Its list goes with the page that it belongs to.
+    it.test.run(&["open HERE/story", "close 1"])?;
+    waits(it, 2500);
+    let left = it.hand.engine_names()?;
+    println!("  the engine still shows {left:?}");
+    let left = left.iter().any(|it| it.contains("of-normal"));
+    it.check("its list has closed", left.to_string(), "false");
+    it.test.tell("private-window")?;
+    it.test.wait("private window")?;
+    waits(it, 1500);
+    it.test.tell("private open HERE/look")?;
+    waits(it, 2500);
+    let (own, other) = asks(it, "private ", "of-private.held.exe", "of-normal.held.exe")?;
+    it.check("a private window shows its own", own.to_string(), "true");
+    it.check("and none of the normal one", other.to_string(), "false");
+    // Or dash asks about it at the end.
+    it.test.tell("private downloads")?;
+    waits(it, 1000);
+    it.hand.press("Cancel download")?;
+    waits(it, 1000);
     desk.end()
 }
 
@@ -2982,7 +3609,10 @@ fn rows(port: u16) -> Result<Checks> {
     it.check("rows stay under the pointer", same.to_string(), "true");
     let page = it.hand.on_screen(600, 500)?;
     it.hand.jump_to(page.0, page.1)?;
-    it.test.log.quiet(&it.test.dash, 900);
+    it.test.log.quiet(&it.test.dash, 400);
+    let same = places(it)? == before;
+    it.check("nor right after it has left", same.to_string(), "true");
+    it.test.log.quiet(&it.test.dash, 2500);
     let moved = places(it)? != before;
     it.check("and go to their places later", moved.to_string(), "true");
     desk.end()

@@ -16,6 +16,8 @@ pub enum Trouble {
     Full(PathBuf),
     /// The safe copy of the data needs so many bytes.
     NoRoomForCopy(PathBuf, u64),
+    /// dash should move to where it is.
+    Same,
     /// A newer version is installed.
     Older,
     /// The new version did not start. The data is as before, and mostly the version too.
@@ -171,6 +173,10 @@ impl Trouble {
                      another folder under “Options”.",
                     place.display()
                 ),
+            ),
+            Self::Same => (
+                "dash is there already",
+                "Choose another folder, or go back and update it where it is.".into(),
             ),
             Self::NoFolder => (
                 "This is not a folder",
