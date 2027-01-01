@@ -1,7 +1,20 @@
 # dash
 
 A web browser for Windows 10 and 11, with tabs that sleep and a small cat called Bo.
-It is written in Rust, draws its own interface with GPUI, and shows pages with Microsoft WebView2,
+
+<a href="https://github.com/dashqqq/dash/releases/download/v0.1.0-beta.4/dash-0.1.0-beta.4-setup.exe"><img src="docs/pictures/download.png" width="440" alt="Download dash for Windows. Bo, a gray cat, sits beside the button."></a>
+
+<sub>Version 0.1.0-beta.4 · about 10 MB · early test version</sub>
+
+1. **Download:** press the button. The file usually goes to your "Downloads" folder.
+2. **Open the file** `dash-0.1.0-beta.4-setup.exe`.
+3. **Press "Install".** dash is then in the Start menu.
+
+Your browser or Windows may show a warning, because dash isn't signed for Windows yet. [What you may see, and what to do](#step-by-step-with-the-warnings-that-you-will-probably-see)
+
+<sub>Other ways: [portable version, without installing](https://github.com/dashqqq/dash/releases/download/v0.1.0-beta.4/dash-0.1.0-beta.4-portable.zip) · [all versions](https://github.com/dashqqq/dash/releases)</sub>
+
+dash is written in Rust, draws its own interface with GPUI, and shows pages with Microsoft WebView2,
 the engine of Edge.
 
 > **This is an early test version, 0.1.0-beta.4.** It has been tested on one PC only and is not signed for Windows.
