@@ -13,7 +13,8 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 use windows::Win32::{
-    Foundation::{HWND, LPARAM, POINT, WPARAM},
+    Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
+    Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
     Graphics::Gdi::{
         BITMAPINFO, BITMAPINFOHEADER, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC,
         DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, ScreenToClient,
@@ -43,21 +44,21 @@ use windows::Win32::{
             VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MENU, VK_PAUSE, VK_SHIFT,
         },
         WindowsAndMessaging::{
-            CreateWindowExW, DispatchMessageW, EnumChildWindows, GA_ROOT, GUITHREADINFO, GW_OWNER,
-            GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo,
-            GetMessageW, GetParent, GetSystemMetrics, GetWindow, GetWindowTextW,
-            GetWindowThreadProcessId, HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON,
-            HTTRANSPARENT, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsZoomed, MA_ACTIVATE,
-            MA_ACTIVATEANDEAT, MA_NOACTIVATEANDEAT, MSG, PM_REMOVE, PeekMessageW, PostMessageW,
-            SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-            SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageW,
-            SetForegroundWindow, SetWindowPos, ShowWindowAsync, WINDOW_STYLE, WM_ACTIVATE,
-            WM_CLOSE, WM_COMMAND, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
-            WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-            WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEMOVE, WM_NCXBUTTONDOWN,
-            WM_NCXBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTEXT, WM_SYSKEYDOWN, WM_SYSKEYUP,
-            WM_XBUTTONDOWN, WM_XBUTTONUP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
-            WindowFromPoint,
+            CreateWindowExW, DispatchMessageW, EnumChildWindows, FindWindowExW, GA_ROOT,
+            GUITHREADINFO, GW_OWNER, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow,
+            GetGUIThreadInfo, GetMessageW, GetParent, GetSystemMetrics, GetWindow, GetWindowRect,
+            GetWindowTextW, GetWindowThreadProcessId, HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON,
+            HTMINBUTTON, HTTRANSPARENT, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsZoomed,
+            MA_ACTIVATE, MA_ACTIVATEANDEAT, MA_NOACTIVATEANDEAT, MSG, PM_REMOVE, PeekMessageW,
+            PostMessageW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+            SM_YVIRTUALSCREEN, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SendMessageW, SetForegroundWindow, SetWindowPos, ShowWindowAsync, WINDOW_STYLE,
+            WM_ACTIVATE, WM_CLOSE, WM_COMMAND, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
+            WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+            WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEMOVE,
+            WM_NCXBUTTONDOWN, WM_NCXBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTEXT,
+            WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE, WindowFromPoint,
         },
     },
 };
@@ -260,6 +261,12 @@ fn own_mark() -> std::path::PathBuf {
 
 /// Fails unless keyboard and mouse have rested for five minutes, except for a test's own presses.
 pub fn nobody_is_here() -> Result<()> {
+    // With a place for its windows dash is quiet: it never takes the keyboard, so nothing here
+    // would be as for a user.
+    ensure!(
+        std::env::var_os("DASH_TEST_PLACE").is_none(),
+        "real keys need a dash without DASH_TEST_PLACE"
+    );
     let mut last = LASTINPUTINFO {
         cbSize: size_of::<LASTINPUTINFO>() as u32,
         ..Default::default()
@@ -1048,6 +1055,65 @@ impl Hand {
     }
 
     /// The real wheel, three steps down.
+    /// The real pointer goes here, in small steps, and rests. Presses nothing.
+    pub fn real_rest(&self, x: i32, y: i32, last: &mut Option<(i32, i32)>) -> Result<()> {
+        if let Some(before) = *last {
+            ensure!(
+                pointer()? == before,
+                "somebody moved the mouse, so this stops"
+            );
+        }
+        let (from_x, from_y) = pointer()?;
+        for step in 1..=12 {
+            let at = |from: i32, to: i32| from + (to - from) * step / 12;
+            mouse(at(from_x, x), at(from_y, y), MOUSEEVENTF_MOVE)?;
+            thread::sleep(Duration::from_millis(16));
+        }
+        *last = Some(pointer()?);
+        // SAFETY: It only asks.
+        std::fs::write(own_mark(), unsafe { GetTickCount() }.to_string())?;
+        Ok(())
+    }
+
+    /// The windows of other programs that can be seen over this dash, such as what Windows opens
+    /// beside "Maximize".
+    pub fn strangers(&self) -> Result<Vec<(isize, String)>> {
+        let main = self.main()?;
+        // `EnumWindows` leaves out what Windows itself opens at "Maximize". This does not. A
+        // window that closes meanwhile ends the walk, so it has an end in any case.
+        let mut all: Vec<HWND> = Vec::new();
+        // SAFETY: It only asks, for the window behind the last one.
+        while let Ok(next) = unsafe { FindWindowExW(None, all.last().copied(), None, None) } {
+            all.push(next);
+            ensure!(all.len() < 20_000, "the list of windows has no end");
+        }
+        ensure!(all.contains(&main), "the list of windows ended before dash");
+        let place = |window: HWND| {
+            let mut place = RECT::default();
+            // SAFETY: `place` is a valid out pointer.
+            unsafe { GetWindowRect(window, &mut place) }
+                .ok()
+                .map(|()| place)
+        };
+        let ours = place(main).context("dash has no place")?;
+        // They come from the front to the back, and only those before dash can cover it.
+        let before = all.into_iter().take_while(|&it| it != main);
+        let found = before.filter(|&it| {
+            let mut cloaked = 0u32;
+            // SAFETY: `cloaked` is as large as said.
+            let _ =
+                unsafe { DwmGetWindowAttribute(it, DWMWA_CLOAKED, (&raw mut cloaked).cast(), 4) };
+            let lies_over = place(it).is_some_and(|it| {
+                it.left < ours.right
+                    && it.right > ours.left
+                    && it.top < ours.bottom
+                    && it.bottom > ours.top
+            });
+            visible(it) && cloaked == 0 && lies_over && !self.is_ours(it)
+        });
+        Ok(found.map(|it| (it.0 as isize, class_of(it))).collect())
+    }
+
     pub fn real_wheel(&self, x: i32, y: i32, last: &mut Option<(i32, i32)>) -> Result<()> {
         if let Some(before) = *last {
             ensure!(
@@ -1103,6 +1169,91 @@ impl Hand {
     pub fn is_in_front(&self) -> Result<bool> {
         // SAFETY: It only asks.
         Ok(unsafe { GetForegroundWindow() } == self.main()?)
+    }
+
+    /// Presses as fast as somebody who selects a word (2) or a paragraph (3).
+    pub fn real_presses(
+        &self,
+        (x, y): (i32, i32),
+        times: usize,
+        last: &mut Option<(i32, i32)>,
+    ) -> Result<()> {
+        self.real_press(x, y, last)?;
+        for _ in 1..times {
+            thread::sleep(Duration::from_millis(70));
+            mouse(x, y, MOUSEEVENTF_LEFTDOWN)?;
+            thread::sleep(Duration::from_millis(30));
+            mouse(x, y, MOUSEEVENTF_LEFTUP)?;
+        }
+        Ok(())
+    }
+
+    /// Where Windows sends real keys now: the window in front, and what has the keyboard in it.
+    pub fn real_front(&self) -> Result<String> {
+        let mut info = GUITHREADINFO {
+            cbSize: size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: These only ask, and the structure has its size.
+        let (front, focus) = unsafe {
+            let front = GetForegroundWindow();
+            let thread = GetWindowThreadProcessId(front, None);
+            GetGUIThreadInfo(thread, &mut info)?;
+            (front, info.hwndFocus)
+        };
+        // SAFETY: It only asks.
+        let above = unsafe { GetAncestor(focus, GA_ROOT) };
+        Ok(format!(
+            "in front {} \"{}\"{}, keys go to {} in \"{}\"",
+            class_of(front),
+            crate::place::title(front),
+            if self.is_ours(front) { " of dash" } else { "" },
+            class_of(focus),
+            crate::place::title(above),
+        ))
+    }
+
+    /// Real keys, as Windows gives them to every program: all in one go, so that none stays down.
+    /// Only while nobody uses the PC, and only while a window of this dash or of its engine is in
+    /// front.
+    pub fn real_keys(&self, held: &[u16], key: u16) -> Result<()> {
+        let mut owner = 0;
+        // SAFETY: These only ask.
+        unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut owner)) };
+        let ours = crate::processes::tree(self.process)?;
+        ensure!(
+            ours.iter().any(|(process, _)| *process == owner),
+            "a window that is not the test's is in front"
+        );
+        let down = held.iter().chain([&key]).map(|it| (*it, false));
+        let up = [&key].into_iter().chain(held.iter().rev());
+        let events: Vec<_> = down
+            .chain(up.map(|it| (*it, true)))
+            .map(|(key, is_up)| INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(key),
+                        dwFlags: if is_up {
+                            KEYEVENTF_KEYUP
+                        } else {
+                            KEYBD_EVENT_FLAGS(0)
+                        },
+                        ..Default::default()
+                    },
+                },
+            })
+            .collect();
+        // SAFETY: Whole events with their size.
+        let sent = unsafe { SendInput(&events, size_of::<INPUT>() as i32) };
+        ensure!(
+            sent as usize == events.len(),
+            "Windows did not take the keys"
+        );
+        thread::sleep(Duration::from_millis(30));
+        // SAFETY: It only reads a clock.
+        std::fs::write(own_mark(), unsafe { GetTickCount() }.to_string())?;
+        Ok(())
     }
 
     /// As if the user had gone to another program.
@@ -1385,6 +1536,52 @@ impl Hand {
         }
         ensure!(!info.hwndFocus.is_invalid(), "nothing has the keyboard");
         Ok(info.hwndFocus)
+    }
+
+    /// The window of dash that is active, by its title.
+    pub fn active_title(&self) -> Result<String> {
+        let window = self.keyboard()?;
+        // SAFETY: It only asks.
+        Ok(crate::place::title(unsafe { GetAncestor(window, GA_ROOT) }))
+    }
+
+    /// Whether a window of the engine that lies above dash has the keyboard.
+    pub fn keyboard_is_in_list(&self) -> Result<bool> {
+        let window = self.keyboard()?;
+        // SAFETY: It only asks.
+        let root = unsafe { GetAncestor(window, GA_ROOT) };
+        Ok(class_of(root).starts_with("Chrome_"))
+    }
+
+    /// What each window of the engine says about the keyboard: its class, and what has it there.
+    pub fn engine_keyboards(&self) -> Result<Vec<String>> {
+        let all = crate::processes::tree(self.process)?;
+        let all: Vec<_> = all.into_iter().map(|(process, _)| process).collect();
+        let mut said = Vec::new();
+        for (window, ..) in windows_of(&all) {
+            let mut info = GUITHREADINFO {
+                cbSize: size_of::<GUITHREADINFO>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: These only ask, and the structure has its size.
+            let thread = unsafe { GetWindowThreadProcessId(window, None) };
+            // SAFETY: As above.
+            let known = unsafe { GetGUIThreadInfo(thread, &mut info) }.is_ok();
+            said.push(format!(
+                "{window:?} {} \"{}\" thread {thread}: {known}, active {:?}, focus {:?} {}",
+                class_of(window),
+                crate::place::title(window),
+                info.hwndActive,
+                info.hwndFocus,
+                class_of(info.hwndFocus),
+            ));
+        }
+        Ok(said)
+    }
+
+    /// What Windows believes to be under this place of dash.
+    pub fn kind_of_place(&self, x: i32, y: i32) -> Result<i32> {
+        Ok(send(self.main()?, WM_NCHITTEST, 0, both(x, y)) as i32)
     }
 
     /// A key without Ctrl, Shift or Alt, to whatever has the keyboard.

@@ -623,7 +623,7 @@ fn power(world: &World, new: &Path, _: &Path) -> Result<Checks> {
     const LATE: u32 = 20;
     for cut in 0..CUTS + LATE {
         world.again(true)?;
-        let mut setup = place.command(new).arg("--silent").spawn()?;
+        let mut setup = crate::guard::start(place.command(new).arg("--silent"))?;
         if cut < CUTS {
             thread::sleep(long * (cut + 1) / (CUTS + 1));
         } else {
@@ -920,12 +920,11 @@ fn moved(world: &World, new: &Path, broken: &Path) -> Result<Checks> {
     let mut seen = BTreeSet::new();
     for wait in [0, 20, 60, 100, 140, 160, 180, 200, 220, 240, 260, 300, 400] {
         world.again(true)?;
-        let mut setup = Running(
-            place
-                .command(new)
-                .args(["--silent", "--move", &to(&far)])
-                .spawn()?,
-        );
+        let mut setup = Running(crate::guard::start(place.command(new).args([
+            "--silent",
+            "--move",
+            &to(&far),
+        ]))?);
         // The copy of the data comes first, and is cut in another part.
         let end = Instant::now() + Duration::from_secs(40);
         while !far.exists() {

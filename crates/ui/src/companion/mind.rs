@@ -48,8 +48,8 @@ pub const HURRY: f32 = 0.8;
 /// How much faster it runs than it walks.
 const RUN: f32 = 1.9;
 const HALF: f32 = WIDTH as f32 / 2.;
-/// Its middle stays this far from the ends of its place.
-const SIDE: f32 = 17.;
+/// Its middle stays this far from the ends of its place, at least.
+pub const SIDE: f32 = 17.;
 
 /// The big picture: what dash is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +96,8 @@ pub enum News {
     /// Some work of the user or of dash is done.
     TaskDone,
     AllTabsClosed,
+    /// The user looks at another theme.
+    Curious,
     Job(Job),
     /// The agent has finished, well or not.
     JobEnded(bool),
@@ -142,6 +144,8 @@ enum Act {
 /// Where it lives right now.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Room {
+    /// Its middle stays this far from both ends.
+    pub side: f32,
     pub width: f32,
     /// How high it can be lifted.
     pub height: f32,
@@ -781,11 +785,13 @@ impl Companion {
                     self.feel(Feeling::Cheer, now);
                 }
             }
-            News::TaskDone | News::AllTabsClosed => {
+            News::TaskDone | News::AllTabsClosed | News::Curious => {
                 let calm = matches!(self.act, Act::Still | Act::Small(_)) && !self.asleep;
                 if calm && self.mood == Mood::Idle {
                     match news {
                         News::TaskDone => self.feel(Feeling::Cheer, now),
+                        // Down at what it stands on now.
+                        News::Curious => self.start(Act::Small(Small::Look(0, 1)), now),
                         _ => self.start(Act::Small(Small::Stretch), now),
                     }
                 }
@@ -951,7 +957,7 @@ impl Companion {
         if self.act != Act::Held {
             self.start(Act::Held, now);
         }
-        self.x = x.clamp(SIDE, (room.width - SIDE).max(SIDE));
+        self.x = x.clamp(room.side, (room.width - room.side).max(room.side));
         self.up = (neck - 22.).clamp(0., room.height.max(0.));
     }
 
@@ -977,6 +983,11 @@ impl Companion {
 
     pub fn is_held(&self) -> bool {
         self.act == Act::Held
+    }
+
+    /// It is not on the ground by itself, but in a hand or on its way down.
+    pub fn is_up(&self) -> bool {
+        matches!(self.act, Act::Held | Act::Fall { .. })
     }
 
     /// It looks there for a while: at what is typed, for example.
@@ -1113,7 +1124,9 @@ impl Companion {
         }
         self.move_on(now);
         if !matches!(self.act, Act::Go { .. }) && self.up == 0. {
-            self.x = self.x.clamp(SIDE, (room.width - SIDE).max(SIDE));
+            self.x = self
+                .x
+                .clamp(room.side, (room.width - room.side).max(room.side));
         }
         self.next_step(now)
     }
@@ -1135,7 +1148,9 @@ impl Companion {
             self.small = true;
         }
         if !self.small {
-            self.x = self.x.clamp(SIDE, (room.width - SIDE).max(SIDE));
+            self.x = self
+                .x
+                .clamp(room.side, (room.width - room.side).max(room.side));
         }
         if self.act != Act::Held {
             self.act = Act::Still;
@@ -1203,12 +1218,20 @@ impl Companion {
             }
         } else if self.small {
             self.small = false;
-            let home = self.x.clamp(SIDE, (room.width - SIDE).max(SIDE));
+            let home = self
+                .x
+                .clamp(room.side, (room.width - room.side).max(room.side));
             self.go((home, 0.), now);
             return;
         }
         if let Some(x) = self.sent.take_if(|_| !self.asleep) {
-            self.go((x.clamp(SIDE, (room.width - SIDE).max(SIDE)), 0.), now);
+            self.go(
+                (
+                    x.clamp(room.side, (room.width - room.side).max(room.side)),
+                    0.,
+                ),
+                now,
+            );
             if self.act != Act::Still {
                 return;
             }
@@ -1283,13 +1306,16 @@ impl Companion {
 
     /// Takes a file, carries it to the right and keeps an eye on it until it is whole.
     fn fetch(&mut self, now: Duration, room: Room) {
-        let end = room.width - SIDE - 10.;
-        let right = room.drop.unwrap_or(end).clamp(SIDE, end.max(SIDE));
+        let end = room.width - room.side - 10.;
+        let right = room
+            .drop
+            .unwrap_or(end)
+            .clamp(room.side, end.max(room.side));
         self.asleep = false;
         // Once back, to come running with the file.
         if std::mem::take(&mut self.lap) && self.arrived == 0 && self.with_file {
             self.with_file = false;
-            self.go((SIDE, 0.), now);
+            self.go((room.side, 0.), now);
             if self.act != Act::Still {
                 return;
             }
@@ -1337,14 +1363,14 @@ impl Companion {
         } else if now >= self.stroll_at {
             self.stroll_at = now + self.soon(STROLL);
             // To the side with more space, so that it is worth getting up.
-            let farthest = room.width - SIDE;
+            let farthest = room.width - room.side;
             let part = self.fraction() * 0.5;
             let to = if self.x > room.width / 2. {
-                SIDE + (self.x - SIDE) * part
+                room.side + (self.x - room.side) * part
             } else {
                 farthest - (farthest - self.x) * part
             };
-            self.go((to.max(SIDE), 0.), now);
+            self.go((to.max(room.side), 0.), now);
         } else if now >= self.life_at {
             self.small_life(now);
         }
@@ -1731,6 +1757,7 @@ mod tests {
     use super::*;
 
     const ROOM: Room = Room {
+        side: SIDE,
         width: 112.,
         height: 200.,
         still: false,

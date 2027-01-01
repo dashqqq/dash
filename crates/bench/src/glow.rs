@@ -132,7 +132,8 @@ fn readings(dash: &Dash, seconds: u64) -> Vec<String> {
 }
 
 /// How many frames the video has shown so far.
-fn frames(dash: &Dash) -> u64 {
+/// How many pictures the video of the first tab has shown, as far as it has said so by now.
+pub fn frames(dash: &Dash) -> u64 {
     let mut count = 0;
     while let Ok((_, line)) = dash.next(Instant::now()) {
         if let Some(shown) = line.strip_prefix("title 1 frames ") {

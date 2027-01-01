@@ -75,6 +75,12 @@ pub enum Action {
         colors: (u32, u32),
         glass: bool,
     },
+    /// From a window of the engine to this one, or to its page if there is one. Never from another
+    /// window of dash.
+    KeyboardBack {
+        window: HostWindow,
+        page: Option<engine::ViewId>,
+    },
     /// The window has a question for the user.
     ComeToFront(HostWindow),
     /// The user keeps this window, so Windows need not wait for it to close.

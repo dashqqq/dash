@@ -4,16 +4,18 @@ A web browser for Windows 10 and 11, with tabs that sleep and a small cat called
 It is written in Rust, draws its own interface with GPUI, and shows pages with Microsoft WebView2,
 the engine of Edge.
 
-> **This is an early test version, 0.1.0-beta.3.** It has been tested on one PC only and is not signed for Windows.
+> **This is an early test version, 0.1.0-beta.4.** It has been tested on one PC only and is not signed for Windows.
 > Keep your usual browser, and don't keep anything in dash that you couldn't lose.
 
-![The first start of dash](docs/pictures/new-tab-light.png)
+![A new tab in the theme Meadow Mail](docs/pictures/new-tab.png)
 
-| Dark | Setup |
+| The gallery of themes | The first start |
 |---|---|
-| ![dash in dark colors](docs/pictures/pages-dark.png) | ![The setup window](docs/pictures/setup.png) |
+| ![Settings with small pictures of the themes](docs/pictures/gallery.png) | ![Choosing a companion](docs/pictures/welcome.png) |
+| **A dark theme** | **Setup** |
+| ![A new tab in a dark theme](docs/pictures/new-tab-dark.png) | ![The setup window](docs/pictures/setup.png) |
 
-The pages in these pictures are made up. The pictures are from beta.1.
+The pictures are from beta.4, with an empty test profile and made-up history.
 
 ## What it does
 
@@ -28,29 +30,30 @@ The pages in these pictures are made up. The pictures are from beta.1.
 - Looks once a day for a new version, and installs it when you agree. You can turn that off ([how it works](docs/UPDATES.md))
 - Finds an open tab by its name or site (Ctrl+Shift+A)
 - Video shortcuts: one key shows the last ten seconds again, while another program stays in front. Off until you press "Start". Not tested with games
-- Your companion holds the steps of a guide for you, one at a time
+- Your companion holds the steps of a guide for you, one at a time. They are never saved
 - A task manager (Shift+Esc) with the memory and processor use of each tab
 - Finds out why a site does not load
 - Brings bookmarks, history and open tabs from another browser
-- Six themes, light and dark, and a companion that you can switch off
+- Sixteen themes, each light and dark, ten of them drawn in small pixels, and a gallery to try them in before you keep one
+- A companion beside your tabs: a cat, a red panda, a baby rhino or an owl. You choose how lively it is, or switch it off
 
 Off at first: saving passwords ([how it works](docs/VAULT.md)), and "Agent mode", an experiment with which other programs can use a
 separate window of dash ([how](docs/AGENT.md)). Please leave both off for now.
 
 ## Install
 
-**Already have dash?** In beta.2, press "Update now" when dash tells you about the new version. Or start the new setup. Your tabs, bookmarks, history, passwords and settings stay.
+**Already have dash?** In beta.2 or beta.3, press "Update now" when dash tells you about the new version. Or start the new setup. Your tabs, bookmarks, history, passwords and settings stay.
 Text that you typed into a web page is not kept: send or save it first. A download that is not finished has to be started again; dash asks before.
 
 **The portable beta.1 has a security fault:** a false Windows library in the same folder as `dash.exe` could run together with it. Please change to the newest version, in a new, empty folder.
 
 You need Windows 10 or 11, 64 bit. Not sure which file to take? Take Setup. Both files are on the
-[Releases](https://github.com/dashqqq/dash/releases) page. Each is about 10 MB, and dash then takes about 25 MB on the disk.
+[Releases](https://github.com/dashqqq/dash/releases) page. Each is about 10 MB, and dash then takes about 27 MB on the disk.
 
 | File | What to do |
 |---|---|
-| `dash-0.1.0-beta.3-setup.exe` | Start it and press "Install". dash is then in the Start menu. It needs no administrator rights |
-| `dash-0.1.0-beta.3-portable.zip` | Right-click it, choose "Extract All", and start `dash.exe` in the new folder |
+| `dash-0.1.0-beta.4-setup.exe` | Start it and press "Install". dash is then in the Start menu. It needs no administrator rights |
+| `dash-0.1.0-beta.4-portable.zip` | Right-click it, choose "Extract All", and start `dash.exe` in the new folder |
 
 **Setup and Portable share the same data.** Both keep tabs, history and settings in `%LOCALAPPDATA%\dash`. So you see the same tabs in
 both, and deleting the data of one deletes it for the other.
@@ -77,10 +80,10 @@ This compares your file with the one that was published. Open PowerShell from th
 cd "$HOME\Downloads"
 ```
 ```powershell
-$should = "df9e6c4b9afda5ae61f8935ac1bb5a993f9f2f6d9a0b50968469075d178b85b3"
+$should = "0c91279519016fe5501c1a3f5b7d95cea2c0e34679f9a4dad7e0ea3c41ff53b9"
 ```
 ```powershell
-(Get-FileHash .\dash-0.1.0-beta.3-setup.exe -Algorithm SHA256).Hash -eq $should
+(Get-FileHash .\dash-0.1.0-beta.4-setup.exe -Algorithm SHA256).Hash -eq $should
 ```
 
 | You see | It means |
@@ -90,7 +93,7 @@ $should = "df9e6c4b9afda5ae61f8935ac1bb5a993f9f2f6d9a0b50968469075d178b85b3"
 | Only `False` | It is another file. Delete it, and don't start it |
 
 For the portable zip, use its name in the last line and this number in the second:
-`04ab995b60f4f3d6287ac1ed82bdfa0b641e942b904bdd1d66f73cb5c90506ac`
+`994a446970c65db27ce8bbae78b7a79a359656e485a280d5a718d36be7fc18ea`
 
 The file `SHA256SUMS.txt` beside the downloads has the same numbers. This check finds a broken or exchanged download. It does not
 prove who made the file.
@@ -112,7 +115,7 @@ Your tabs, history and settings stay.
 
 ### Without a window
 
-`dash-0.1.0-beta.3-setup.exe --silent`, with `--folder=C:\some\folder`, `--desktop` or `--no-start-menu` if you like.
+`dash-0.1.0-beta.4-setup.exe --silent`, with `--folder=C:\some\folder`, `--desktop` or `--no-start-menu` if you like.
 It ends with 0: installed, 1: failed, 2: dash is open, 3: installed, but WebView2 is missing.
 `dash-uninstall.exe --silent` keeps your data; with `--delete-data` it deletes it.
 
@@ -128,8 +131,8 @@ It ends with 0: installed, 1: failed, 2: dash is open, 3: installed, but WebView
 Known faults:
 
 - dash warns about lost text only if the page itself asks. Send or save long texts before you close a tab or the window.
-- After the warning about a file that is rarely downloaded, the next shortcut does nothing. If that was Ctrl+Shift+N, you are still in the normal window: press it again.
-- Your companion's steps are gone when you close the window, and dash does not ask first.
+- Before it closes a window with unfinished steps, dash asks once. If you cancel, finish another step and close again, it does not ask again, and the steps are gone.
+- If a server sends less of a file than it promised, dash says "failed", but the piece can stay in your folder, sometimes with its full name. Check the size of a file that failed.
 - Portable version: after "Open its page" the new tab closed again a few times in our tests. If it happens, open the page of dash yourself.
 - Movements can stutter while the PC is very busy.
 - If a path has no drive letter, dash may still take it for a search and send it to the search engine.
@@ -144,7 +147,7 @@ addresses of pages and files, to warn you of dangerous ones. What we know of, bo
 ## Measured
 
 On one PC (Ryzen 5 5600X, 16 GB of memory, RTX 4060, Windows 11), 27 December 2026, with beta.1. Ad blocking off. All processes are counted, those of WebView2 too.
-Your PC will give other numbers. Where two measurements differ, the worse one is here. Every number has its source in [docs/MEASURED.md](docs/MEASURED.md).
+Memory is what is in RAM. Your PC will give other numbers. Where two measurements differ, the worse one is here. Every number has its source in [docs/MEASURED.md](docs/MEASURED.md).
 
 | | Middle value (lowest to highest) |
 |---|---|
@@ -159,9 +162,23 @@ Your PC will give other numbers. Where two measurements differ, the worse one is
 
 **Where others are better:** on the same PC, Chrome and Edge showed the first page sooner and needed less processor time for a video.
 
-**A test that dash has not passed yet:** 4 hours of opening, pausing and closing tabs, 5,994 in all, 30 December 2026. dash did not crash, but with beta.3 its memory grew from 90 MB in the first hour to
-100 MB in the last. The last hour was about 5 % above the hour before. That is right at our limit of 5 %, and the test counts it as failed. beta.2 grew from 107 to 127 MB, 7 % in the last hour. The reason, found with beta.1: WebView2 keeps about 10 KB for every tab that was
-opened and closed. A window with WebView2 alone, without dash, does the same. Starting dash again frees it.
+**A test that dash does not pass reliably:** 4 hours of opening, pausing and closing tabs, 5,994 in all. Nothing crashed, but the memory grows slowly, and our limit is 5 % from the third to the fourth hour. One of six runs passed.
+
+| | In RAM, hour 1, 2, 3, 4 | Reserved, hour 1 and 4 | Third to fourth hour, in RAM | |
+|---|---|---|---|---|
+| beta.1, 27 December 2026 | 104, 110, 117, 125.5 MB | 253, 285 MB | 6.9 % | failed |
+| beta.2, 29 December | 107, 114, 118, 127 MB | 257, 289 MB | 7.1 % | failed |
+| beta.3, 30 December | 90, 92, 96, 100 MB | 248, 263 MB | 4.8 %, and the test counts it as 5 | failed |
+| beta.3 again, 31 December | 104, 113, 120, 126 MB | 250, 282 MB | 4.9 % | passed |
+| beta.4, 31 December | 71.5, 78, 87, 95.5 MB | 260, 293 MB | 9.8 % | failed |
+| beta.4 again, 1 January 2027 | 107, 116, 73, 88 MB | 259, 292 MB | 20 % | failed |
+
+**The lower figures in RAM don't show that a version needs less memory.** Windows had moved memory out of RAM: 14 MB in the first run of beta.3, and with beta.4 25 and 18 MB in the first run and 54 MB in the second.
+"Reserved" counts that memory too. dash itself, without WebView2, reserves about 8 MB more in beta.4 than in beta.3.
+
+**beta.4 is published as an exception.** By a rule that we had set before, it should not have been: in the last run it grew 7.2 MB an hour more in RAM than beta.3, and 2 were allowed. In reserved memory both grew alike.
+
+Nearly all of the growth is in WebView2. A window with WebView2 alone, without dash, grows too when tabs are opened and closed. Starting dash again frees the memory.
 
 ## Report a problem
 

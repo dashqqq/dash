@@ -684,7 +684,10 @@ pub enum ViewCommand {
     Print,
     OpenDevTools,
     /// The engine's own list, with safety warnings to answer.
-    ShowDownloadWarnings,
+    ShowDownloadWarnings {
+        /// Whether the list gets the keyboard, for somebody who works without a mouse.
+        keyboard: bool,
+    },
     /// Starts a new search. Answered by `FindResult`.
     Find(String),
     FindStep {
@@ -802,6 +805,9 @@ pub enum EngineEvent {
         ok: bool,
     },
     GotFocus(ViewId),
+    /// The engine shows its own list with a warning about a file, and has taken the keyboard for
+    /// it. Not if the user opened the list with the keyboard.
+    WarningCame(ViewId),
     /// The user pressed Tab past the last (or first) item in the page.
     FocusLeft {
         id: ViewId,
@@ -873,10 +879,11 @@ pub enum EngineEvent {
     AgainStands(ViewId, String),
     /// `None` if there is no video that can be read.
     ColorsRead(ViewId, Option<Colors>),
+    /// Nothing if there are none, too many, or they are in a field.
+    /// With the spaces around them, because the engine begins to search elsewhere then.
+    WordsRead(ViewId, Option<String>),
     /// The page as a tree, for the `markdown` crate. `None` if there is nothing, or the
     /// page does not answer. The page can put anything in it.
-    /// Nothing if there are none, too many, or they are in a field.
-    WordsRead(ViewId, Option<String>),
     PageRead {
         id: ViewId,
         selected: bool,
@@ -1021,6 +1028,7 @@ impl EngineEvent {
             | Self::LoadFinished { id, .. }
             | Self::SuspendFinished { id, .. }
             | Self::GotFocus(id)
+            | Self::WarningCame(id)
             | Self::FocusLeft { id, .. }
             | Self::Shortcut(id, _)
             | Self::MenuChosen(id, _)

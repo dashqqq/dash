@@ -209,12 +209,25 @@ impl Shared {
         let core = core.cast::<ICoreWebView2_9>()?;
         // SAFETY: `read_bool` passes a valid out pointer.
         let is_open = read_bool(|out| unsafe { core.IsDefaultDownloadDialogOpen(out) })?;
-        let is_wanted = {
+        const SOON: Duration = Duration::from_secs(2);
+        let is_new = |it: Option<Instant>| it.is_some_and(|it| it.elapsed() < SOON);
+        let comes_back = !is_open && is_new(self.inner.borrow().list_wanted.take());
+        if comes_back {
+            // SAFETY: A live object on its own thread.
+            return unsafe { core.OpenDefaultDownloadDialog() };
+        }
+        let (has_keys, is_wanted) = {
             let inner = self.inner.borrow();
             let asked = inner.list_asked.get();
             inner.list_asked.set(asked && is_open);
-            asked || inner.downloads.values().any(|it| it.is_held(id))
+            // Closing and opening again is reported late, and more than once.
+            let has_keys = is_new(inner.list_has_keys.get());
+            let held = inner.downloads.values().any(|it| it.is_held(id));
+            (has_keys, asked || held)
         };
+        if is_open && is_wanted && !has_keys {
+            let _ = self.events.unbounded_send(EngineEvent::WarningCame(id));
+        }
         if !is_open || is_wanted {
             return Ok(());
         }

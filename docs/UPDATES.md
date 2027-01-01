@@ -5,6 +5,8 @@ fetching), `crates/setup/src/careful.rs` (replacing dash). Tests: `bench updates
 
 ## What happens
 
+Tried with the real files on one PC: from beta.2 to beta.3, on 30 December 2026. Everything was kept.
+
 1. At most once a day dash asks GitHub for the list of releases of `dashqqq/dash`. No cookies, no
    version, nothing about the user. Off in Settings. Nobody is asked before dash has said that it does this.
 2. If one is newer, dash fetches `dash-X-update.txt` from it: version, size and SHA-256 of the

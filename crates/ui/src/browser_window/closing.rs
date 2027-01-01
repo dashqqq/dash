@@ -344,6 +344,7 @@ impl BrowserWindow {
             && silent.is_empty()
             && self.lost_downloads().is_empty()
             && restart.is_empty()
+            && self.guide_ends().is_empty()
         {
             self.save_and_leave(window, cx);
             return;
@@ -373,7 +374,19 @@ impl BrowserWindow {
         let waits = matches!(&self.leaving, Leaving::Question { asking, silent }
             if asking.is_empty() && silent.is_empty());
         if waits && self.lost_downloads().is_empty() && self.restart_ends().is_empty() {
-            self.save_and_leave(window, cx);
+            // The steps of the companion may be all that is left to ask about.
+            if self.guide_ends().is_empty() {
+                self.save_and_leave(window, cx);
+            }
+        }
+    }
+
+    /// The user went on with the steps while the window asked about them, and there is nothing
+    /// else to ask about: the window stays.
+    pub(super) fn guide_is_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let waits = matches!(self.leaving, Leaving::Question { .. });
+        if waits && self.leaving_text().is_some_and(|text| text.is_empty()) {
+            self.answer_leaving(false, window, cx);
         }
     }
 
@@ -408,6 +421,7 @@ impl BrowserWindow {
                 };
                 let text = lost_text(&self.lost_downloads())
                     + &self.restart_ends()
+                    + &self.guide_ends()
                     + &question_text(title(asking), asking.len(), title(silent), silent.len());
                 Some(text.trim_end().into())
             }
@@ -432,6 +446,7 @@ impl BrowserWindow {
         } else {
             self.round += 1;
             self.leaving = Leaving::No;
+            self.guide_was_asked();
             self.graphics.restarts = false;
             self.updates.installs = false;
             if std::mem::take(&mut self.session_ends) {

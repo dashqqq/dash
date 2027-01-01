@@ -5,7 +5,7 @@ use std::{path::Path, time::Duration};
 
 use anyhow::{Context, Result, ensure};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_SHIFT,
+    VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_UP,
 };
 
 use crate::{
@@ -110,7 +110,7 @@ impl Desk {
 pub fn run(port: u16) -> Result<()> {
     crate::KEYBOARD.store(true, std::sync::atomic::Ordering::Relaxed);
     type Part = fn(u16) -> Result<Checks>;
-    let parts: [(&str, Part); 55] = [
+    let parts: [(&str, Part); 67] = [
         ("probe", probe),
         ("menus", menus),
         ("lists", lists),
@@ -124,6 +124,10 @@ pub fn run(port: u16) -> Result<()> {
         ("shortcuts", shortcuts),
         ("tab-search", tab_search),
         ("find-words", find_words),
+        ("find-from", find_from),
+        ("gallery", gallery),
+        ("tiles", tiles),
+        ("moods", moods),
         ("guide", guide),
         ("zoom", zoom),
         ("closed", closed),
@@ -159,6 +163,14 @@ pub fn run(port: u16) -> Result<()> {
         ("leaving", leaving),
         ("private", private),
         ("private-list", private_list),
+        ("warned", warned),
+        ("warned-real", warned_real),
+        ("find-bbc", find_bbc),
+        ("ledge", ledge),
+        ("snap", snap),
+        ("snap-real", snap_real),
+        ("guide-end", guide_end),
+        ("first-page", first_page),
         ("notices", notices),
         ("lit", lit),
         ("rows", rows),
@@ -298,6 +310,8 @@ fn lists(port: u16) -> Result<Checks> {
     let mut desk = Desk::new(port, &["article"])?;
     let it = &mut desk;
     it.test.run(&["companion off", "settings"])?;
+    // It is below the themes.
+    it.bring("Glass")?;
     it.hand.press("Glass")?;
     for (what, now, wanted) in [
         ("Glass, Windows allows it", "test-solid off", "false"),
@@ -877,7 +891,35 @@ impl Desk {
     }
 
     /// Presses a button of the paper.
+    /// Turns the wheel until this is well inside the window, as somebody would who looks for it.
+    fn bring(&mut self, name: &str) -> Result<()> {
+        let mut last = None;
+        for _ in 0..40 {
+            let ([_, top, _, bottom], ..) = self.hand.picture()?;
+            let (_, y) = self.hand.find(name)?.middle();
+            // The list of sections may stay above the settings, and covers what is behind it.
+            let turn = match y {
+                y if y > bottom - 60 => -120,
+                y if y < top + 230 => 120,
+                _ => return Ok(()),
+            };
+            // It is at the end already.
+            if last == Some((y, turn)) {
+                return Ok(());
+            }
+            last = Some((y, turn));
+            let (x, y) = self.hand.on_screen(700, 400)?;
+            self.hand.wheel(x, y, turn)?;
+            self.test.log.quiet(&self.test.dash, 350);
+        }
+        anyhow::bail!("\"{name}\" does not come into view")
+    }
+
     fn does(&mut self, name: &str) -> Result<()> {
+        // Themes and their filter may be further down, or behind the list of sections.
+        if name.ends_with(". ") || name.starts_with("Show themes") {
+            self.bring(name)?;
+        }
         self.hand.press(name)?;
         self.test.log.quiet(&self.test.dash, 500);
         Ok(())
@@ -898,6 +940,30 @@ fn guide(port: u16) -> Result<Checks> {
         let there = it.gives(button, at, "Bo")?;
         it.check("nothing from a field", there.to_string(), "false");
     }
+    for (button, at, what, wanted) in [
+        (
+            "With picture",
+            "inside picture",
+            "a picture among the steps",
+            "true",
+        ),
+        (
+            "With picture",
+            "outside picture",
+            "but not one elsewhere",
+            "false",
+        ),
+    ] {
+        let there = it.gives(button, at, "Bo")?;
+        it.check(what, there.to_string(), wanted);
+    }
+    it.looks("guide", "the steps around the picture", "guide 1 of 2")?;
+    it.does("Clear these steps")?;
+    it.gives("With warnings", "Unplug it", "Bo")?;
+    it.looks("guide", "a warning is no step", "guide 1 of 3")?;
+    let whole = "Unplug it. WARNING: It may be hot. Wait an hour.";
+    it.lists("it stands with its step", whole, "true")?;
+    it.does("Clear these steps")?;
     it.gives("Too many", "line 5", "Bo")?;
     it.looks("guide", "31 steps are too many", "guide none")?;
     it.lists("and it says so", "Too much at once", "true")?;
@@ -1035,6 +1101,248 @@ fn picture(it: &Desk, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// The companion is glad once when the last step is done, looks once at another theme, takes the
+/// paper over from another one, and stays still when it is told to be quiet.
+fn moods(port: u16) -> Result<Checks> {
+    let mut desk = Desk::new(port, &["steps", "story"])?;
+    let it = &mut desk;
+    let begin = [
+        "test-hours day here",
+        "companion cat",
+        "select 1",
+        "focus-page",
+    ];
+    it.test.run(&begin)?;
+    it.test.log.quiet(&it.test.dash, 2500);
+    let does = |it: &mut Desk| companions::seen(&mut it.test.dash, &mut it.test.log);
+    it.gives("One", "Only this", "Bo")?;
+    it.hand.press("Finish")?;
+    let glad = companions::until(&mut it.test.dash, &mut it.test.log, "cheers").is_ok();
+    it.check("glad about the last step", glad.to_string(), "true");
+    it.test.log.quiet(&it.test.dash, 2500);
+    let (.., now) = does(it)?;
+    it.check("and calm again", (now != "cheers").to_string(), "true");
+
+    // Another one takes the paper, which waits where it was.
+    it.gives("Four", "Open the case", "Bo")?;
+    it.does("Done")?;
+    let (at, ..) = does(it)?;
+    it.test.run(&["companion red-panda"])?;
+    it.test.log.quiet(&it.test.dash, 250);
+    picture(it, "moods-takes-over")?;
+    it.looks("guide", "the step stays", "guide 2 of 4")?;
+    it.test.log.quiet(&it.test.dash, 5000);
+    let (then, ..) = does(it)?;
+    let same = (then - at).abs() <= 4;
+    it.check(
+        "the new one stands where the paper was",
+        same.to_string(),
+        "true",
+    );
+    picture(it, "moods-has-taken")?;
+    it.does("Clear these steps")?;
+
+    // Quiet, in the settings.
+    it.test.run(&["settings", "section 1"])?;
+    it.test.log.quiet(&it.test.dash, 700);
+    it.looks("lively", "at first", "lively usual")?;
+    it.does("How lively it is: Quiet")?;
+    it.looks("lively", "quiet", "lively quiet")?;
+    picture(it, "moods-quiet")?;
+    let (x, y, _) = does(it)?;
+    let mut moved = 0;
+    for _ in 0..3 {
+        it.test.run(&["stroll"])?;
+        it.test.log.quiet(&it.test.dash, 700);
+        let (now_x, now_y, doing) = does(it)?;
+        moved += i32::from((now_x, now_y) != (x, y) || doing != "resting");
+    }
+    it.check("it does not move", moved.to_string(), "0");
+    it.does("How lively it is: Off")?;
+    it.looks("lively", "off", "lively off")?;
+    it.does("How lively it is: Usual")?;
+    it.looks("lively", "usual again", "lively usual")?;
+    it.does("How lively it is: Quiet")?;
+    // It is still there after a new start, with everything it can do.
+    let Desk {
+        home,
+        test,
+        mut checks,
+        ..
+    } = desk;
+    test.end(&home.0)?;
+    let mut test = Test::start(port, &home.0, &["story"])?;
+    let now = test.is("lively")?;
+    checks.push(("quiet after a new start", now, "lively quiet"));
+    test.end(&home.0)?;
+    Ok(checks)
+}
+
+/// Trying a theme changes nothing until it is kept.
+fn gallery(port: u16) -> Result<Checks> {
+    const COLOR: (i32, i32) = (400, 12);
+    let mut desk = Desk::new(port, &["article"])?;
+    let it = &mut desk;
+    let settings = [
+        "theme dark",
+        "accent 46a758",
+        "look dusk",
+        "companion owl",
+        "coat 2",
+    ];
+    it.test.run(&settings)?;
+    it.test.run(&["settings", "section 0"])?;
+    it.test.log.quiet(&it.test.dash, 900);
+    let color = |it: &Desk| {
+        let (x, y) = it.hand.on_screen(COLOR.0, COLOR.1)?;
+        it.hand.color(x, y)
+    };
+    let dusk = color(it)?;
+    it.check(
+        "it says which one is in use",
+        it.there("Dusk. ")?.to_string(),
+        "true",
+    );
+    it.does("Berry Post. ")?;
+    it.looks("theme", "tried, not saved", "theme berry-post tried")?;
+    it.lists("the bar is there", "You are trying Berry Post", "true")?;
+    let berry = color(it)?;
+    it.check(
+        "the window looks like it",
+        (berry != dusk).to_string(),
+        "true",
+    );
+    picture(it, "gallery-trying")?;
+    it.test.run(&["select 1", "focus-page"])?;
+    it.lists("also on a page", "You are trying Berry Post", "true")?;
+    it.does("button:Cancel")?;
+    it.looks("theme", "cancelled", "theme dusk")?;
+    it.check(
+        "exactly as it was",
+        (color(it)? == dusk).to_string(),
+        "true",
+    );
+    it.lists("the bar is gone", "You are trying Berry Post", "false")?;
+
+    // Another one after the first, other choices meanwhile, and Escape.
+    it.test.run(&["select 2"])?;
+    it.does("Gothic Midnight. ")?;
+    it.does("Monsoon. ")?;
+    it.test.run(&["theme light", "accent ff0000"])?;
+    it.looks("theme", "the second one", "theme monsoon tried")?;
+    it.hand.key(VK_ESCAPE.0)?;
+    it.test.log.quiet(&it.test.dash, 600);
+    it.looks("theme", "Escape cancels", "theme dusk")?;
+    it.check(
+        "side and accent too",
+        (color(it)? == dusk).to_string(),
+        "true",
+    );
+
+    // With the keyboard alone, and kept.
+    it.does("Gothic Midnight. ")?;
+    it.does("button:Keep theme")?;
+    it.looks("theme", "kept", "theme gothic-midnight")?;
+    it.lists(
+        "the bar is gone again",
+        "You are trying Gothic Midnight",
+        "false",
+    )?;
+    it.does("Show themes: Pixel")?;
+    it.lists("only those with pixels", "Monsoon. ", "false")?;
+    it.lists("Berry Post is one", "Berry Post. ", "true")?;
+    it.lists("Arcade is one", "Arcade. ", "true")?;
+    it.does("Show themes: All")?;
+
+    // dash ends by force while another one is tried.
+    it.does("Berry Post. ")?;
+    it.looks("theme", "tried again", "theme berry-post tried")?;
+    let Desk {
+        home,
+        mut test,
+        mut checks,
+        ..
+    } = desk;
+    test.dash.running.child.kill()?;
+    test.dash.running.child.wait()?;
+    // Dropping the profile would delete what the next start has to find.
+    let none = Profile(home.0.join("none"));
+    std::mem::forget(std::mem::replace(&mut test.dash.running.profile, none));
+    drop(test);
+    let mut test = Test::start(port, &home.0, &[])?;
+    let now = test.is("theme")?;
+    checks.push(("the kept one is back", now, "theme gothic-midnight"));
+    test.end(&home.0)?;
+    Ok(checks)
+}
+
+/// The gallery with the keyboard alone, in a usual and in a small window.
+fn tiles(port: u16) -> Result<Checks> {
+    let mut desk = Desk::new(port, &["article"])?;
+    let it = &mut desk;
+    it.test
+        .run(&["theme dark", "look dash", "settings", "section 0"])?;
+    it.does("Show themes: All")?;
+    // Light, Dark, Pixel, and then the theme in use.
+    for _ in 0..4 {
+        it.hand.key(TAB)?;
+    }
+    let goes = |it: &mut Desk, keys: &[u16]| -> Result<()> {
+        for &key in keys {
+            it.hand.key(key)?;
+            it.test.log.quiet(&it.test.dash, 120);
+        }
+        it.test.log.quiet(&it.test.dash, 500);
+        Ok(())
+    };
+    // All of the tile that has the keyboard is in the window.
+    let is_seen = |it: &mut Desk, name: &str| -> Result<String> {
+        let ([_, top, _, bottom], ..) = it.hand.picture()?;
+        let [_, from, _, to] = it.hand.find(name)?.place;
+        Ok((from >= top + 40 && to <= bottom).to_string())
+    };
+    it.test.log.quiet(&it.test.dash, 500);
+    it.looks("focus", "Tab reaches the theme in use", "focus Dash")?;
+    goes(it, &[VK_RIGHT.0])?;
+    it.looks("focus", "right", "focus Gothic Midnight")?;
+    goes(it, &[VK_DOWN.0])?;
+    it.looks("focus", "down, three in a row", "focus Neon Circuit")?;
+    goes(it, &[VK_LEFT.0, VK_UP.0, VK_UP.0])?;
+    it.looks("focus", "left and up, and no further", "focus Dash")?;
+    goes(it, &[VK_DOWN.0; 6])?;
+    it.looks("focus", "down to the last one", "focus Arcade")?;
+    let seen = is_seen(it, "Arcade. ")?;
+    it.check("which is in view", seen, "true");
+    picture(it, "tiles-last")?;
+    goes(it, &[VK_RETURN.0])?;
+    it.looks("theme", "Enter tries it", "theme arcade tried")?;
+    goes(it, &[TAB, VK_RETURN.0])?;
+    it.looks("theme", "Tab and Enter keep it", "theme arcade")?;
+    it.looks("focus", "and the gallery has the keyboard", "focus Arcade")?;
+    let seen = is_seen(it, "Arcade. ")?;
+    it.check("in view, now the first", seen, "true");
+    goes(it, &[VK_RIGHT.0, VK_RETURN.0])?;
+    it.looks("theme", "another one", "theme gothic-midnight tried")?;
+    goes(it, &[VK_ESCAPE.0])?;
+    it.looks("theme", "Escape goes back", "theme arcade")?;
+    it.looks("focus", "the keyboard stays there", "focus Gothic Midnight")?;
+    goes(it, &[TAB])?;
+    it.looks("focus", "one Tab leaves the gallery", "focus control")?;
+
+    it.test.run(&["resize 760 560"])?;
+    it.does("Show themes: All")?;
+    goes(it, &[TAB, TAB, TAB, TAB, VK_DOWN.0])?;
+    it.looks("focus", "two in a row", "focus Berry Post")?;
+    let seen = is_seen(it, "Berry Post. ")?;
+    it.check("in view in a small window", seen, "true");
+    goes(it, &[VK_DOWN.0; 8])?;
+    it.looks("focus", "the last row there", "focus Dusk")?;
+    let seen = is_seen(it, "Dusk. ")?;
+    it.check("in view as well", seen, "true");
+    picture(it, "tiles-small")?;
+    desk.end()
+}
+
 /// Ctrl+F looks for the words that are selected, but never for what is in a field.
 fn find_words(port: u16) -> Result<Checks> {
     let mut desk = Desk::new(port, &["story", "words"])?;
@@ -1098,6 +1406,34 @@ fn find_words(port: u16) -> Result<Checks> {
         copied.contains("blue").to_string(),
         "false",
     );
+    desk.end()
+}
+
+/// The search begins at the words that are selected, in whatever way they were, and not at another
+/// place with the same words.
+fn find_from(port: u16) -> Result<Checks> {
+    let mut desk = Desk::new(port, &["find-from"])?;
+    let it = &mut desk;
+    it.test.run(&["companion off", "focus-page"])?;
+    let mut wrong = Vec::new();
+    for name in [
+        "exact 1", "exact 2", "exact 3", "exact 4", "exact 5", "space 2", "space 3", "before 2",
+        "before 5", "block 1", "block 4",
+    ] {
+        it.hand.press(name)?;
+        it.test.log.quiet(&it.test.dash, 300);
+        it.hand.ctrl_key(b'F'.into())?;
+        it.test.log.quiet(&it.test.dash, 900);
+        let seen = format!("{}, {}", it.test.is("looks for")?, it.test.is("found")?);
+        println!("  {name}: {seen}");
+        let number = name.chars().last().unwrap_or_default();
+        if seen != format!("looks for green gate, found {number} of 5") {
+            wrong.push(format!("{name}: {seen}"));
+        }
+        it.hand.key(VK_ESCAPE.0)?;
+        it.test.log.quiet(&it.test.dash, 300);
+    }
+    it.check("places that are wrong", wrong.join("; "), "");
     desk.end()
 }
 
@@ -1371,7 +1707,7 @@ fn scrolling(port: u16) -> Result<Checks> {
     it.test.run(&["companion off", "settings"])?;
     it.try_out("a long section", &["Look"], "screen", "screen Settings")?;
     let top = |it: &Desk, name: &str| anyhow::Ok(it.hand.find(name)?.place[1]);
-    let (mark, section) = ("Light or dark: Light", "Privacy");
+    let (mark, section) = ("Gothic Midnight. ", "Privacy");
     let (before, beside) = (top(it, mark)?, top(it, section)?);
     let (x, y) = it.hand.find(mark)?.middle();
     it.hand.wheel(x, y, -120)?;
@@ -2265,10 +2601,11 @@ fn woken_usual(port: u16) -> Result<Checks> {
     for leaves in order.split(',') {
         for wait in waits() {
             for what in ["button:Menu", "Close"] {
-                let mut dash = std::process::Command::new(&program)
-                    .args(["--mute", "--profile"])
-                    .arg(&data)
-                    .spawn()?;
+                let mut dash = crate::guard::start(
+                    std::process::Command::new(&program)
+                        .args(["--mute", "--profile"])
+                        .arg(&data),
+                )?;
                 std::thread::sleep(Duration::from_secs(4));
                 let hand = crate::hand::Hand::new(dash.id())?;
                 let result = (|| -> Result<bool> {
@@ -2935,6 +3272,119 @@ fn saving(port: u16) -> Result<Checks> {
     desk.end()
 }
 
+/// The small scene at the bottom of the sidebar: there in the new themes, and gone where it would
+/// be in the way.
+fn ledge(port: u16) -> Result<Checks> {
+    let mut desk = Desk::new(port, &["article"])?;
+    let it = &mut desk;
+    // How many colors there are to the right of the companion, above its ledge.
+    let colors = |it: &mut Desk| -> Result<usize> {
+        it.test.log.quiet(&it.test.dash, 900);
+        let ([left, top, right, _], wide, dots) = it.hand.picture()?;
+        let (from, _) = it.hand.on_screen(130, 0)?;
+        let (to, end) = it.hand.on_screen(205, 780 - 40)?;
+        anyhow::ensure!(to < right, "the window is too small");
+        let mut seen = std::collections::HashSet::new();
+        for y in end - 50..end - 4 {
+            for x in from..to {
+                seen.insert(dots[((y - top) * wide + x - left) as usize]);
+            }
+        }
+        Ok(seen.len())
+    };
+    it.test.run(&[
+        "resize 1200 780",
+        "companion owl",
+        "theme dark",
+        "look dash",
+    ])?;
+    it.test.run(&["select 1", "focus-page"])?;
+    let none = colors(it)?;
+    println!("  without a scene: {none}");
+    it.check("none in an old theme", (none <= 1).to_string(), "true");
+    for look in [
+        "gothic-midnight",
+        "berry-post",
+        "after-hours",
+        "neon-circuit",
+        "sakura-station",
+        "meadow-mail",
+        "frostline",
+        "orbit",
+        "lagoon",
+        "velvet-library",
+    ] {
+        for side in ["dark", "light"] {
+            it.test
+                .run(&[&format!("look {look}"), &format!("theme {side}")])?;
+            let seen = colors(it)?;
+            println!("  {look}, {side}: {seen}");
+            it.check("a new theme has one", (seen > 4).to_string(), "true");
+        }
+    }
+    let gone = |it: &mut Desk, what: &'static str, off: &str, on: &str| -> Result<()> {
+        it.test.run(&[off])?;
+        let mut without = colors(it)?;
+        for _ in 0..4 {
+            if without <= 1 {
+                break;
+            }
+            without = colors(it)?;
+        }
+        it.test.run(&[on])?;
+        let mut with = colors(it)?;
+        // dash looks at the colors of Windows every two seconds.
+        for _ in 0..4 {
+            if with > 4 {
+                break;
+            }
+            with = colors(it)?;
+        }
+        println!("  {what}: {without}, then {with}");
+        it.check(what, format!("{} {}", without <= 1, with > 4), "true true");
+        Ok(())
+    };
+    gone(
+        it,
+        "gone without the companion",
+        "companion off",
+        "companion owl",
+    )?;
+    gone(
+        it,
+        "gone with high contrast",
+        "test-contrast on",
+        "test-contrast off",
+    )?;
+    it.test.run(&["settings", "section 0"])?;
+    it.bring("Plain background")?;
+    it.does("Plain background")?;
+    it.test.run(&["select 1"])?;
+    let seen = colors(it)?;
+    println!("  plain background: {seen}");
+    it.check(
+        "gone with a plain background",
+        (seen <= 1).to_string(),
+        "true",
+    );
+    it.test.run(&["settings", "section 0"])?;
+    it.bring("Plain background")?;
+    it.does("Plain background")?;
+    // More tabs than there is room for.
+    for _ in 0..22 {
+        it.test.run(&["new-tab"])?;
+    }
+    it.test.run(&["select 1"])?;
+    let seen = colors(it)?;
+    println!("  many tabs: {seen}");
+    it.check(
+        "gone when tabs need the space",
+        (seen <= 1).to_string(),
+        "true",
+    );
+    desk.end()
+}
+
 /// The engine's own list in a private window knows nothing of the normal one, and the other way
 /// round.
 fn private_list(port: u16) -> Result<Checks> {
@@ -2984,6 +3434,436 @@ fn private_list(port: u16) -> Result<Checks> {
     it.hand.press("Cancel download")?;
     waits(it, 1000);
     desk.end()
+}
+
+/// The engine warns about a program in a list of its own. The next shortcut is still for dash.
+fn warned(port: u16) -> Result<Checks> {
+    let mut checks = Checks::new();
+    for (address, first, what) in [
+        (false, "the first Ctrl+Shift+N", "focus page"),
+        (true, "the same from the address bar", "focus address"),
+    ] {
+        let mut desk = Desk::new(port, &["article"])?;
+        let it = &mut desk;
+        it.test.run(&["companion off", "focus-page"])?;
+        it.test.log.quiet(&it.test.dash, 800);
+        it.test.tell("go HERE/warns-later")?;
+        it.test.log.quiet(&it.test.dash, 1200);
+        if address {
+            it.hand.ctrl_key(b'L'.into())?;
+        }
+        it.test.log.quiet(&it.test.dash, 4000);
+        for line in it.hand.engine_keyboards()? {
+            println!("  {line}");
+        }
+        let shown = it.hand.engine_names()?;
+        let shown = shown.iter().any(|it| it.contains("warns.held"));
+        it.check("the engine still warns", shown.to_string(), "true");
+        it.looks("focus", "dash knows who has the keyboard", what)?;
+        it.hand.chord(&[VK_CONTROL.0, VK_SHIFT.0], b'N'.into())?;
+        it.test.log.quiet(&it.test.dash, 2500);
+        let opened = it.test.log.0.iter().any(|it| it == "private window");
+        it.check(first, opened.to_string(), "true");
+        let front = it.hand.active_title()?;
+        let front = front.ends_with("dash private");
+        it.check(
+            "and the private window is in front",
+            front.to_string(),
+            "true",
+        );
+        it.test.tell("downloads")?;
+        it.test.log.quiet(&it.test.dash, 900);
+        it.hand.press("Show the safety warning")?;
+        it.test.log.quiet(&it.test.dash, 1500);
+        let seen = it.hand.engine_list()?;
+        it.check("opened with the mouse", seen.to_string(), "true");
+        it.hand.ctrl_key(b'T'.into())?;
+        it.test.log.quiet(&it.test.dash, 1200);
+        it.looks("tab ", "a shortcut works then too", "tab 2 of 2")?;
+        // Somebody without a mouse has to get into it.
+        it.test.run(&["select 1"])?;
+        it.hand.ctrl_key(b'J'.into())?;
+        it.test.log.quiet(&it.test.dash, 700);
+        it.test.tell("download review 1")?;
+        it.test.log.quiet(&it.test.dash, 2000);
+        let list = it.hand.engine_keyboards()?;
+        println!("  {}", list.join("\n  "));
+        let has_keys = it.hand.keyboard_is_in_list()?;
+        it.check("opened with the keyboard", has_keys.to_string(), "true");
+        it.hand.key(VK_ESCAPE.0)?;
+        it.test.log.quiet(&it.test.dash, 700);
+        it.test.tell("downloads")?;
+        it.test.log.quiet(&it.test.dash, 900);
+        // dash would ask about it at the end.
+        it.hand.press("Cancel download")?;
+        it.test.log.quiet(&it.test.dash, 900);
+        checks.extend(desk.end()?);
+    }
+    Ok(checks)
+}
+
+/// As `warned`, with the keys and the mouse of this PC: the first shortcut after the warning, from
+/// the page and from the address bar, soon after it and later. Only when asked for by name.
+fn warned_real(port: u16) -> Result<Checks> {
+    if std::env::var("DASH_TEST_REAL_MOUSE").is_err() {
+        println!("left out: set DASH_TEST_REAL_MOUSE while nobody uses this PC");
+        return Ok(Checks::default());
+    }
+    const SHIFTED: [u16; 2] = [VK_CONTROL.0, VK_SHIFT.0];
+    let mut lost = Vec::new();
+    let mut good = 0;
+    for (name, held, key) in [
+        ("Ctrl+Shift+N", &SHIFTED[..], b'N'),
+        ("Ctrl+T", &SHIFTED[..1], b'T'),
+        ("Ctrl+J", &SHIFTED[..1], b'J'),
+        ("Ctrl+L", &SHIFTED[..1], b'L'),
+    ] {
+        for address in [false, true] {
+            if address && key == b'L' {
+                continue;
+            }
+            for wait in [150, 2500] {
+                crate::hand::nobody_is_here()?;
+                let mut desk = Desk::new(port, &["article"])?;
+                let it = &mut desk;
+                let mut last = None;
+                it.test.run(&["companion off"])?;
+                it.test.tell("go HERE/warns-later")?;
+                it.test.log.quiet(&it.test.dash, 1000);
+                let page = it.hand.find("button:Menu")?.middle();
+                it.hand.real_press(page.0 - 300, page.1 + 400, &mut last)?;
+                if address {
+                    it.hand.real_keys(&SHIFTED[..1], b'L'.into())?;
+                }
+                it.test.log.quiet(&it.test.dash, 300);
+                println!(
+                    "  before: {}, {}",
+                    it.test.is("focus")?,
+                    it.hand.real_front()?
+                );
+                let begin = std::time::Instant::now();
+                while !it
+                    .hand
+                    .engine_names()?
+                    .iter()
+                    .any(|it| it.contains("warns.held"))
+                {
+                    ensure!(begin.elapsed().as_secs() < 12, "the engine did not warn");
+                    std::thread::sleep(Duration::from_millis(60));
+                }
+                let mut seen = String::new();
+                let warned = std::time::Instant::now();
+                loop {
+                    let now = it.hand.real_front()?;
+                    if now != seen {
+                        println!("  {:>4} ms: {now}", warned.elapsed().as_millis());
+                        seen = now;
+                    }
+                    if warned.elapsed().as_millis() >= wait {
+                        break;
+                    }
+                    it.test.log.quiet(&it.test.dash, 20);
+                }
+                let front = it.hand.is_in_front()?;
+                it.hand.real_keys(held, key.into())?;
+                it.test.log.quiet(&it.test.dash, 1800);
+                let works = match key {
+                    b'N' => {
+                        it.test.log.0.iter().any(|it| it == "private window")
+                            && it.hand.active_title()?.ends_with("dash private")
+                    }
+                    b'T' => it.test.is("tab ")? == "tab 2 of 2",
+                    b'J' => it.hand.look("Cancel download")?.is_some(),
+                    _ => it.test.is("focus")? == "focus address",
+                };
+                let case = format!("{name}, address bar {address}, after {wait} ms");
+                println!("{case}: {works}, dash in front before: {front}");
+                if works {
+                    good += 1;
+                } else {
+                    lost.push(case);
+                }
+                // dash would ask about it at the end.
+                if it.hand.look("Cancel download")?.is_none() {
+                    it.test.tell("downloads")?;
+                    it.test.log.quiet(&it.test.dash, 900);
+                }
+                it.hand.press("Cancel download")?;
+                it.test.log.quiet(&it.test.dash, 700);
+                desk.end()?;
+            }
+        }
+    }
+    Ok(vec![
+        ("shortcuts that were lost", lost.join("; "), ""),
+        ("shortcuts that worked", good.to_string(), "14"),
+    ])
+}
+
+/// Ctrl+F with a heading of the real BBC page, selected in the ways of a user. Needs the internet,
+/// so only when asked for by name.
+fn find_bbc(port: u16) -> Result<Checks> {
+    let Ok(address) = std::env::var("DASH_TEST_BBC") else {
+        println!("left out: set DASH_TEST_BBC to an article and DASH_TEST_HEADING to its heading");
+        return Ok(Checks::default());
+    };
+    let heading = std::env::var("DASH_TEST_HEADING")?;
+    crate::hand::nobody_is_here()?;
+    let mut last = None;
+    let mut desk = Desk::new(port, &["article"])?;
+    let it = &mut desk;
+    it.test.run(&["companion off"])?;
+    it.test.tell(&format!("go {address}"))?;
+    it.test.log.quiet(&it.test.dash, 9000);
+    let mut wrong = Vec::new();
+    for round in 0..3 {
+        // The tab and the page have the same name.
+        let page = it.hand.find("button:Menu")?.place;
+        let mut all = it.hand.things()?;
+        all.retain(|it| it.name.starts_with(&heading) && it.place[1] > page[3] + 60);
+        all.sort_by_key(|it| it.place[3] - it.place[1]);
+        let place = all.first().context("no heading on the page")?.place;
+        let (x, y) = (place[0] + 40, place[1] + 18);
+        println!("  the heading is at {place:?}");
+        for presses in [2, 3] {
+            // The search may have moved the page.
+            it.hand.real_keys(&[VK_CONTROL.0], VK_HOME.0)?;
+            it.test.log.quiet(&it.test.dash, 700);
+            it.hand.real_presses((x, y), presses, &mut last)?;
+            it.test.log.quiet(&it.test.dash, 400);
+            it.hand.real_keys(&[VK_CONTROL.0], b'F'.into())?;
+            it.test.log.quiet(&it.test.dash, 900);
+            let words = it.test.is("looks for")?;
+            println!("  {presses} presses: {words}, {}", it.test.is("found")?);
+            if round == 0 {
+                picture(it, &format!("bbc-{presses}"))?;
+            }
+            let words = words.trim_start_matches("looks for ").to_owned();
+            let fits = if presses == 2 {
+                !words.is_empty() && heading.contains(&words) && words != heading
+            } else {
+                words == heading
+            };
+            let first = it.test.is("found")?;
+            if !first.starts_with("found 1 of ") {
+                wrong.push(format!("{presses} presses: {first}"));
+            }
+            if !fits {
+                wrong.push(format!("{presses} presses: {words}"));
+            }
+            it.hand.real_keys(&[], VK_ESCAPE.0)?;
+            it.test.log.quiet(&it.test.dash, 300);
+        }
+    }
+    it.check("words that were not taken", wrong.join("; "), "");
+    desk.end()
+}
+
+/// Windows leaves the toolbar alone: no snap layouts and no "Close" over dash's own buttons.
+/// What Windows does with its own frame shows only on a real desktop.
+fn snap(port: u16) -> Result<Checks> {
+    const WINDOW_BUTTONS: [i32; 3] = [8, 9, 20];
+    let mut desk = Desk::new(port, &["steps"])?;
+    let it = &mut desk;
+    it.test.run(&["companion cat", "layout"])?;
+    it.test.log.quiet(&it.test.dash, 700);
+    it.gives("Four", "Open the case", "Bo")?;
+    for (large, own, theirs) in [
+        (
+            false,
+            "the toolbar is dash's",
+            "the title buttons are Windows'",
+        ),
+        (true, "also when maximized", "and these stay so"),
+    ] {
+        if large {
+            it.hand.press("button:Maximize")?;
+            it.test.log.quiet(&it.test.dash, 1200);
+        }
+        let mut wrong = Vec::new();
+        for name in ["button:Steps from Bo", "button:Downloads", "button:Menu"] {
+            let [left, top, right, bottom] = it.hand.find(name)?.place;
+            for y in (top..bottom).step_by(4) {
+                for x in (left..right).step_by(4) {
+                    it.hand.point(x, y)?;
+                    let kind = it.hand.kind_of_place(x, y)?;
+                    if kind != 1 {
+                        wrong.push(format!("{kind} at {x} {y} on {name}"));
+                    }
+                }
+            }
+        }
+        println!("  {} places are not dash's: {wrong:?}", wrong.len());
+        it.check(own, wrong.len().to_string(), "0");
+        let last = if large {
+            "button:Restore"
+        } else {
+            "button:Maximize"
+        };
+        let mut kinds = Vec::new();
+        for name in ["button:Minimize", last, "button:Close"] {
+            let (x, y) = it.hand.find(name)?.middle();
+            it.hand.point(x, y)?;
+            kinds.push(it.hand.kind_of_place(x, y)?);
+        }
+        it.check(theirs, (kinds == WINDOW_BUTTONS).to_string(), "true");
+    }
+    it.hand.press("button:Restore")?;
+    it.test.log.quiet(&it.test.dash, 600);
+    it.test.run(&["layout"])?;
+    it.test.log.quiet(&it.test.dash, 600);
+    it.does("Clear these steps")?;
+    desk.end()
+}
+
+/// The same with the real pointer on the real desktop: whether Windows opens its snap layouts.
+/// It must do so at "Maximize", or this test could not see them.
+fn snap_real(port: u16) -> Result<Checks> {
+    if std::env::var("DASH_TEST_REAL_MOUSE").is_err() {
+        println!("left out: set DASH_TEST_REAL_MOUSE while nobody uses this PC");
+        return Ok(Checks::default());
+    }
+    crate::hand::nobody_is_here()?;
+    let mut desk = Desk::new(port, &["steps"])?;
+    let it = &mut desk;
+    it.test.run(&["companion cat", "layout"])?;
+    it.test.log.quiet(&it.test.dash, 700);
+    it.gives("Four", "Open the case", "Bo")?;
+    let mut last = None;
+    // What Windows opens while the pointer rests there. Afterwards it goes away again.
+    let mut opens = |it: &mut Desk, name: &str, part: i32| -> Result<Vec<String>> {
+        let [left, top, right, bottom] = it.hand.find(name)?.place;
+        let (x, y) = it.hand.on_screen(500, 500)?;
+        it.hand.real_rest(x, y, &mut last)?;
+        std::thread::sleep(Duration::from_millis(1200));
+        let before = it.hand.strangers()?;
+        let x = left + (right - left) * part / 4;
+        it.hand.real_rest(x, (top + bottom) / 2, &mut last)?;
+        std::thread::sleep(Duration::from_millis(2000));
+        let mut now = it.hand.strangers()?;
+        now.retain(|it| !before.contains(it));
+        Ok(now.into_iter().map(|(_, class)| class).collect())
+    };
+    for (large, own, theirs) in [
+        (false, "nothing opens over the toolbar", "but at Maximize"),
+        (true, "nor when maximized", "and at Restore"),
+    ] {
+        if large {
+            it.hand.press("button:Maximize")?;
+            it.test.log.quiet(&it.test.dash, 1200);
+        }
+        let mut wrong = Vec::new();
+        for name in ["button:Steps from Bo", "button:Downloads", "button:Menu"] {
+            for part in 1..=3 {
+                let came = opens(it, name, part)?;
+                if !came.is_empty() {
+                    wrong.push(format!("{came:?} at {name}, part {part}"));
+                }
+            }
+        }
+        println!("  opened over the toolbar: {wrong:?}");
+        it.check(own, wrong.len().to_string(), "0");
+        let last = if large {
+            "button:Restore"
+        } else {
+            "button:Maximize"
+        };
+        let came = opens(it, last, 2)?;
+        println!("  opened at {last}: {came:?}");
+        it.check(theirs, (!came.is_empty()).to_string(), "true");
+    }
+    // Since beta.4 dash asks before it closes with unfinished steps, so they are cleared.
+    // The pointer goes away first, or the snap layouts lie over the button.
+    let (x, y) = it.hand.on_screen(500, 500)?;
+    it.hand.real_rest(x, y, &mut last)?;
+    std::thread::sleep(Duration::from_millis(1200));
+    it.does("button:Steps from Bo")?;
+    it.does("row:Clear")?;
+    desk.end()
+}
+
+/// Closing the window with an unfinished list of steps: dash asks, but only once.
+fn guide_end(port: u16) -> Result<Checks> {
+    let mut checks = Checks::new();
+    for part in ["stays", "closes", "finishes"] {
+        let mut desk = Desk::new(port, &["steps"])?;
+        let it = &mut desk;
+        it.test.run(&["companion cat", "focus-page"])?;
+        it.test.log.quiet(&it.test.dash, 900);
+        it.gives("Four", "Open the case", "Bo")?;
+        it.test.tell("quit")?;
+        it.test.log.quiet(&it.test.dash, 1500);
+        it.test.tell("notice")?;
+        let says = it.test.wait("notice ")?;
+        it.check(
+            "it asks",
+            says,
+            "notice Bo still has your steps, at 1 of 4. Closing forgets them.",
+        );
+        match part {
+            "stays" => {
+                picture(it, "guide-end")?;
+                it.does("button:Cancel")?;
+                it.looks("guide", "the steps are still there", "guide 1 of 4")?;
+                it.test.tell("notice")?;
+                let says = it.test.wait("notice ")?;
+                it.check("the question is gone", says.trim_end().into(), "notice");
+                // The next time it closes at once, which the end of the test checks.
+            }
+            "closes" => {
+                it.hand.press("button:Close anyway")?;
+                let Desk {
+                    mut test,
+                    checks: mut seen,
+                    ..
+                } = desk;
+                let ended = test.dash.ended_within(Duration::from_secs(8)).is_ok();
+                seen.push(("Close anyway", ended.to_string(), "true"));
+                checks.extend(seen);
+                continue;
+            }
+            _ => {
+                for _ in 0..3 {
+                    it.does("button:Done")?;
+                }
+                it.does("button:Finish")?;
+                it.test.tell("notice")?;
+                let says = it.test.wait("notice ")?;
+                it.check("all done, nothing to ask", says.trim_end().into(), "notice");
+                it.looks("guide", "and dash is open", "guide All done")?;
+            }
+        }
+        checks.extend(desk.end()?);
+    }
+    Ok(checks)
+}
+
+/// dash starts on the section of Settings that was open last time, and it is complete.
+fn first_page(port: u16) -> Result<Checks> {
+    let mut desk = Desk::new(port, &["article"])?;
+    let it = &mut desk;
+    it.test
+        .run(&["companion rhino", "settings", "section 1", "close 1"])?;
+    it.test.log.quiet(&it.test.dash, 900);
+    it.looks("named", "after choosing the section", "named Bhola")?;
+    let Desk {
+        home,
+        mut test,
+        mut checks,
+        ..
+    } = desk;
+    test.tell("quit")?;
+    test.dash.ended_within(Duration::from_secs(10))?;
+    let none = Profile(home.0.join("none"));
+    std::mem::forget(std::mem::replace(&mut test.dash.running.profile, none));
+    drop(test);
+    let mut test = Test::start(port, &home.0, &[])?;
+    let seen = test.is("screen ")?;
+    checks.push(("Settings again", seen, "screen Settings"));
+    let seen = test.is("named")?;
+    checks.push(("the name is in its field", seen, "named Bhola"));
+    test.end(&home.0)?;
+    Ok(checks)
 }
 
 /// The buttons of the window, let go before dash has dealt with the press.

@@ -102,10 +102,11 @@ impl Place {
     }
 }
 
+/// The companion is never higher than this many of its own pixels.
+pub(super) const HIGH: f32 = 31.;
+
 /// How large the companion is where it has this much room, if it fits there at all.
 pub(super) fn stage_dot(width: Pixels, above: Pixels) -> Option<f32> {
-    /// It is never higher than this many of its own pixels.
-    const HIGH: f32 = 31.;
     if width < px(460.) {
         return None;
     }
@@ -202,7 +203,11 @@ impl BrowserWindow {
 
     /// Whether a scene lies behind this page: not in high contrast or in private.
     pub(super) fn has_scene(&self, theme: &Theme) -> bool {
-        !self.private && !theme.is_high_contrast() && self.choices.scenes && self.is_new_tab()
+        self.may_have_scenes(theme) && self.is_new_tab()
+    }
+
+    pub(super) fn may_have_scenes(&self, theme: &Theme) -> bool {
+        !self.private && !theme.is_high_contrast() && self.choices.scenes
     }
 
     /// What is behind the window is the scene of this theme.
@@ -419,7 +424,12 @@ impl BrowserWindow {
                     size(place.width, place.height),
                 )
             };
-            scene(self.choices.looks.look, theme, round, group)
+            let who = self.company.it.as_ref();
+            let who = who.map(|it| (it.kind, self.coat_of(it.kind)));
+            let place = self.new_tab_place(window);
+            // The companion and the picture are made of the same pixels.
+            let dot = stage_dot(place.width, place.search_top()).unwrap_or(4.);
+            scene(self.choices.looks.look, theme, round, group, who, dot)
         });
         let page = div()
             .id("new-tab-page")

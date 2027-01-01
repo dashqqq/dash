@@ -241,6 +241,13 @@ pub fn run(port: u16) -> Result<()> {
     it.test
         .run(&["test-pointer on", "companion off", "fill-history 2000"])?;
     thread::sleep(Duration::from_secs(1));
+    // Only that one, more often: a single run has too few pictures to compare two builds.
+    if std::env::var_os("DASH_POINTED").is_some() {
+        for _ in 0..6 {
+            it.all("window, under the pointer", Use::Pointed)?;
+        }
+        return it.test.end(&home.0);
+    }
     it.all("window, active", Use::Active)?;
     it.all("window, under the pointer", Use::Pointed)?;
     it.all("window, alone", Use::Alone)?;

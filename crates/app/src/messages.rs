@@ -24,7 +24,7 @@ use engine::HostWindow;
 use futures::channel::mpsc::UnboundedSender;
 use windows::{
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
         System::{
             RemoteDesktop::{
                 NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification,
@@ -36,10 +36,10 @@ use windows::{
             Input::KeyboardAndMouse::{MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey},
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                ENDSESSION_CRITICAL, ENDSESSION_LOGOFF, IsChild, SC_KEYMENU, SMTO_NORMAL,
-                SendMessageTimeoutW, SendMessageW, WM_HOTKEY, WM_KILLFOCUS, WM_NCDESTROY,
-                WM_NCXBUTTONUP, WM_QUERYENDSESSION, WM_SYSCOMMAND, WM_WTSSESSION_CHANGE,
-                WM_XBUTTONUP, WTS_SESSION_LOCK, XBUTTON2,
+                ENDSESSION_CRITICAL, ENDSESSION_LOGOFF, GetWindowRect, IsChild, SC_KEYMENU,
+                SMTO_NORMAL, SendMessageTimeoutW, SendMessageW, WM_DPICHANGED, WM_HOTKEY,
+                WM_KILLFOCUS, WM_NCDESTROY, WM_NCXBUTTONUP, WM_QUERYENDSESSION, WM_SYSCOMMAND,
+                WM_WTSSESSION_CHANGE, WM_XBUTTONUP, WTS_SESSION_LOCK, XBUTTON2,
             },
         },
     },
@@ -128,6 +128,24 @@ pub fn ask(window: HostWindow) -> bool {
         )
     };
     answer.0 != 0
+}
+
+/// For tests: tells this window what Windows tells it when the scaling of its screen changes.
+pub fn pretend_scale(window: HostWindow, percent: u16) {
+    let window = HWND(window.0 as _);
+    let mut place = RECT::default();
+    let dpi = usize::from(percent) * 96 / 100;
+    // SAFETY: A window of this thread. `place` outlives both calls.
+    unsafe {
+        if GetWindowRect(window, &mut place).is_ok() {
+            SendMessageW(
+                window,
+                WM_DPICHANGED,
+                Some(WPARAM(dpi | dpi << 16)),
+                Some(LPARAM(&raw const place as isize)),
+            );
+        }
+    }
 }
 
 /// For tests: does what the engine does when the user taps Alt in a page, and returns

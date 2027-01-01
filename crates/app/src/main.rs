@@ -491,6 +491,14 @@ fn run_action(engine: &impl BrowserEngine, action: Action) {
             Ok(())
         }
         Action::FocusHost(window) => native::focus(window),
+        Action::KeyboardBack { window, .. } if native::is_elsewhere_in_dash(window) => Ok(()),
+        Action::KeyboardBack { window, page } => match page {
+            Some(page) => {
+                engine.execute(EngineCommand::View(page, ViewCommand::Focus));
+                Ok(())
+            }
+            None => native::focus(window),
+        },
         Action::AdoptPopup { popup, owner } => native::adopt_popup(popup, owner),
         Action::PlacePopup { popup, owner, rect } => native::place_popup(popup, owner, rect),
         Action::HidePopup(window) => {

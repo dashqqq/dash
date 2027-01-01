@@ -212,3 +212,30 @@ bb...........bwwnnwwbcpppppc
 | First page at startup | Still under 1 s |
 
 Also check both layouts in both themes, 100%, 125% and 150% scaling, fullscreen, and Windows animations off.
+
+## The ten pixel themes (beta.4)
+
+Each has one large shape that is recognised at a glance, a small scene around the companion's ledge in the sidebar, and a ledge of its own. No two look alike.
+
+| Theme | Large shape | In the sidebar | Ledge |
+|---|---|---|---|
+| Gothic Midnight | A tower before a pale moon | Fence, tower and moon | A chipped stone sill |
+| Berry Post | A post office with a strawberry roof | Letterbox and clouds | An envelope with a seal |
+| After Hours | A tall desk lamp and its light | Lamp before a city | Two books |
+| Neon Circuit | A tower with a sign, a train on its track | The train | A ventilation grille |
+| Sakura Station | A cherry tree in flower, a railway | Tree and rails | A wooden bench |
+| Meadow Mail | A cottage below a steep roof of moss, sunflowers | The cottage | A log |
+| Frostline | A peak of ice below northern lights | The peak on its lake | A shelf of snow |
+| Orbit | The curve of a planet, another with a ring | Both planets | The lip of a porthole |
+| Lagoon | A tall reef of coral and water plants | Reef, small bubbles and water | A tile of glass |
+| Velvet Library | A tall arch of books, a red chair | Shelf and lamp | A red leather book |
+
+Rules, all of them tested:
+
+- **One pixel size.** Everything is drawn in the pixels of the companion that stands there, on whole pixels of the screen.
+- **Never behind the sites or the title.** Checked in 2,400 window sizes, at 100, 125, 150 and 200 %. What may lie behind words keeps 4.5:1. The edge of the address bar keeps 3:1.
+- **Large things go first when there is no room,** then the small ones. The ground stays.
+- **In the sidebar** a scene is as high as the ledge, 72 pixels, and never behind the name of a tab. It is gone when the tabs need the space, when the sidebar is narrow, without a companion, with high contrast, in private windows and with "Plain background".
+- **Nothing moves,** nothing is downloaded, and there is no font or picture file: the pictures are drawn by code, once for each window size.
+- **All of the companion is above its ledge.** For Bhola's horn and the tail of the red panda it is 42 pixels wide, otherwise 36.
+- **Nothing known is copied:** no characters, no brands.

@@ -430,7 +430,7 @@ pub fn read_words(core: &ICoreWebView2, done: impl FnOnce(Option<String>) + 'sta
 fn few_words(selected: &str) -> Option<String> {
     let words = selected.trim();
     let fits = !words.is_empty() && words.chars().count() <= 100;
-    (fits && !words.contains(char::is_control)).then(|| words.to_owned())
+    (fits && !words.contains(char::is_control)).then(|| selected.to_owned())
 }
 
 /// What the page or its selection shows, as a tree. Nothing typed into a field is in it.
@@ -561,7 +561,7 @@ mod tests {
 
     #[test]
     fn only_a_few_words_are_looked_for() {
-        assert_eq!(few_words("  Käse 🧀 \n").as_deref(), Some("Käse 🧀"));
+        assert_eq!(few_words("  Käse 🧀 \n").as_deref(), Some("  Käse 🧀 \n"));
         assert!(few_words(&"é".repeat(100)).is_some());
         for not in ["", " \n ", "one\ntwo", "a\tb", &"é".repeat(101)] {
             assert_eq!(few_words(not), None, "{not:?}");

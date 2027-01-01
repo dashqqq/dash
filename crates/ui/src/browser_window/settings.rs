@@ -10,8 +10,8 @@ use std::{
 
 use engine::{Data, EngineCommand, Preference, Preferences};
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable, FontWeight,
-    PathPromptOptions, Pixels, Point, Rgba, Role, SharedString, Stateful, Window,
+    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable,
+    FontWeight, PathPromptOptions, Pixels, Point, Rgba, Role, SharedString, Stateful, Window,
     WindowBackgroundAppearance, canvas, div, point, prelude::*, px,
 };
 
@@ -20,14 +20,15 @@ use crate::{
     Action,
     address::{ENGINES, SearchEngine},
     blocker,
-    commands::Command,
-    companion::{self, Kind},
+    commands::{Command, TileDown, TileLeft, TileRight, TileUp},
+    companion::{self, Kind, News},
     controls::{
         field, icon, icon_button, main_button, quiet_button, segments, switch, text_button, title,
     },
     icons,
     motion::{self, surface},
     popup::{Choice, Row},
+    scene::small_scene,
     scrolling::Smooth,
     speeds::Pace,
     text_input::TextInput,
@@ -57,6 +58,7 @@ const REFUSED: &str = "Not in force: the page engine did not take this. dash tri
 
 /// Of the picture of a theme.
 pub(super) const LOOK_HEIGHT: Pixels = px(84.);
+const GALLERY_HEIGHT: Pixels = px(104.);
 
 /// The width of the list of sections.
 const SECTION_LIST: Pixels = px(168.);
@@ -74,16 +76,182 @@ const SWATCHES: [(u32, &str); 6] = [
 ];
 
 /// Three side by side.
-pub(super) fn cards_in_rows(cards: Vec<AnyElement>) -> Vec<gpui::Div> {
+pub(super) fn cards_in_rows(cards: Vec<AnyElement>, columns: usize) -> Vec<gpui::Div> {
     let mut rows: Vec<Vec<AnyElement>> = Vec::new();
     for (index, card) in cards.into_iter().enumerate() {
-        if index % 3 == 0 {
+        if index % columns == 0 {
             rows.push(Vec::new());
         }
         rows.last_mut().expect("just added").push(card);
     }
     let row = |cards| div().flex().gap(theme::SPACE_2).children(cards);
     rows.into_iter().map(row).collect()
+}
+
+/// A window with a new tab in this theme, as small as its place.
+fn look_picture(look: Look, there: &'static Theme, who: Option<(Kind, usize)>) -> gpui::Div {
+    let line = |width: f32, color: Rgba| {
+        div()
+            .h(px(4.))
+            .w(gpui::relative(width))
+            .rounded(there.shape.small.min(px(2.)))
+            .bg(color)
+    };
+    let faint = Rgba {
+        a: 0.6,
+        ..there.muted
+    };
+    let sidebar = div()
+        .w(px(52.))
+        .h_full()
+        .p(px(6.))
+        .flex()
+        .flex_col()
+        .gap(px(5.))
+        .child(
+            div()
+                .h(px(12.))
+                .px(px(4.))
+                .flex()
+                .items_center()
+                .rounded(there.shape.small)
+                .bg(there.selected)
+                .child(line(0.8, there.text)),
+        )
+        .child(div().px(px(4.)).child(line(0.6, faint)))
+        .child(div().px(px(4.)).child(line(0.75, faint)));
+    let round = there.shape.small.min(px(6.));
+    // A new tab: its scene, the title and the search box.
+    let page = div()
+        .flex_1()
+        .h_full()
+        .pt(px(6.))
+        .pr(px(6.))
+        .pb(px(6.))
+        .child(
+            div()
+                .relative()
+                .size_full()
+                .overflow_hidden()
+                .rounded(round)
+                .when(look != Look::Glass, |page| page.bg(there.page))
+                .when(there.is_flat() || there.shape.pixels, |page| {
+                    page.border_1().border_color(there.border)
+                })
+                .child(small_scene(look, there, round, who))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(5.))
+                .child(line(0.3, there.text))
+                .child(
+                    div()
+                        .relative()
+                        .w(gpui::relative(0.56))
+                        .h(px(12.))
+                        .px(px(3.))
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .rounded(there.shape.small.min(px(4.)))
+                        .border_1()
+                        .border_color(there.border)
+                        .bg(there.raised)
+                        .child(
+                            div()
+                                .size(px(6.))
+                                .rounded(there.shape.small.min(px(3.)))
+                                .bg(there.accent),
+                        ),
+                ),
+        );
+    // Something colorful behind it shows what see-through means.
+    let behind = gpui::linear_gradient(
+        120.,
+        gpui::linear_color_stop(gpui::rgb(0x3f7fc4), 0.),
+        gpui::linear_color_stop(gpui::rgb(0xc47a4f), 1.),
+    );
+    div()
+        .size_full()
+        .overflow_hidden()
+        .rounded(there.shape.radius)
+        .bg(behind)
+        .child(
+            div()
+                .size_full()
+                .flex()
+                .bg(there.chrome)
+                .child(sidebar)
+                .child(page),
+        )
+}
+
+/// Everything that trying a theme can change.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Before {
+    looks: Chosen,
+    scenes: bool,
+}
+
+/// Which themes the gallery shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Filter {
+    #[default]
+    All,
+    Light,
+    Dark,
+    Pixel,
+}
+
+impl Filter {
+    const ALL: [Self; 4] = [Self::All, Self::Light, Self::Dark, Self::Pixel];
+
+    fn shows(self, look: Look) -> bool {
+        match self {
+            Self::All | Self::Dark => true,
+            Self::Light => look.has_light(),
+            Self::Pixel => look.is_pixel(),
+        }
+    }
+
+    /// The side in its pictures, if it is about one.
+    fn dark(self) -> Option<bool> {
+        match self {
+            Self::Light => Some(false),
+            Self::Dark => Some(true),
+            _ => None,
+        }
+    }
+}
+
+/// The present one first, then the new ones, then the others.
+fn gallery(now: Look, filter: Filter) -> Vec<Look> {
+    let mut looks = Look::ALL.to_vec();
+    looks.sort_by_key(|&look| (look != now, !look.is_new()));
+    looks.retain(|&look| filter.shows(look));
+    looks
+}
+
+/// Where an arrow key leads in the gallery. At an edge it stays.
+fn tile_beside(at: usize, all: usize, columns: usize, step: Step) -> usize {
+    let last = all.saturating_sub(1);
+    match step {
+        Step::Left => at.saturating_sub(1),
+        Step::Right => (at + 1).min(last),
+        Step::Up => at.checked_sub(columns).unwrap_or(at),
+        // The last row may be shorter.
+        Step::Down if at / columns < last / columns => (at + columns).min(last),
+        Step::Down => at,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Step {
+    Up,
+    Down,
+    Left,
+    Right,
 }
 
 /// What the user picks from a list.
@@ -109,7 +277,7 @@ pub enum Setting {
 pub(super) struct Choices {
     pub looks: Chosen,
     pub own_accent: Entity<TextInput>,
-    section: Section,
+    pub(super) section: Section,
     /// Counts the changes of the section, which then comes in anew.
     pub(super) section_turn: u64,
     pub engine: SearchEngine,
@@ -121,6 +289,11 @@ pub(super) struct Choices {
     /// The field for it is shown.
     /// Off is a plain background.
     pub scenes: bool,
+    /// What there was before a theme was tried. Nothing about looks is saved meanwhile.
+    pub(super) before: Option<Before>,
+    filter: Filter,
+    /// A theme was tried with the keyboard just now, so Tab leads to "Keep theme".
+    tried_by_key: bool,
     /// The first steps: which one, and whether the facts are open.
     pub step: usize,
     /// What is chosen about ads in the first steps, and whether the user went on with it.
@@ -211,6 +384,9 @@ impl Choices {
             words: None,
             own_engine: cx.new(|cx| TextInput::new("https://example.com/search?q=%s", cx)),
             scenes: setting(SCENES).as_deref() != Some("off"),
+            before: None,
+            filter: Filter::default(),
+            tried_by_key: false,
             step: 0,
             ads: true,
             ads_answered: false,
@@ -424,6 +600,15 @@ pub(super) struct Reveal {
     /// The list of sections stays where it is, and only the settings scroll.
     fixed: Cell<bool>,
     rows: RefCell<HashMap<SharedString, FocusHandle>>,
+    /// How many themes are beside each other.
+    columns: Cell<usize>,
+}
+
+/// The button that keeps a theme, for `Reveal`.
+const KEEP: &str = "keep theme";
+
+fn tile(look: Look) -> SharedString {
+    format!("theme {}", look.name()).into()
 }
 
 impl BrowserWindow {
@@ -442,11 +627,22 @@ impl BrowserWindow {
         cx: &App,
     ) -> gpui::Div {
         let label = label.into();
+        let (focus, reveals) = self.revealed(label.clone(), cx);
+        row(label, about, theme)
+            .relative()
+            .track_focus(&focus)
+            .child(reveals)
+    }
+
+    fn focus_of(&self, name: impl Into<SharedString>, cx: &App) -> FocusHandle {
         let mut rows = self.reveal.rows.borrow_mut();
-        let focus = rows
-            .entry(label.clone())
-            .or_insert_with(|| cx.focus_handle())
-            .clone();
+        let focus = rows.entry(name.into());
+        focus.or_insert_with(|| cx.focus_handle()).clone()
+    }
+
+    /// For something in the settings that comes into view when the keyboard reaches it.
+    fn revealed(&self, name: SharedString, cx: &App) -> (FocusHandle, AnyElement) {
+        let focus = self.focus_of(name, cx);
         let (inside, wanted) = (focus.clone(), self.reveal.wanted.clone());
         let scroll = self.settings_place().handle().clone();
         let look = move |row: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
@@ -455,7 +651,11 @@ impl BrowserWindow {
             }
             wanted.set(false);
             let view = scroll.bounds();
-            let (above, below) = (view.top() - row.top(), row.bottom() - view.bottom());
+            // Not right at the edge, where its frame would touch it.
+            let (above, below) = (
+                view.top() + theme::SPACE_2 - row.top(),
+                row.bottom() + theme::SPACE_2 - view.bottom(),
+            );
             let step = if above > px(0.) {
                 above
             } else {
@@ -467,10 +667,8 @@ impl BrowserWindow {
                 window.request_animation_frame();
             }
         };
-        row(label, about, theme)
-            .relative()
-            .track_focus(&focus)
-            .child(canvas(look, |_, _, _, _| {}).absolute().size_full())
+        let reveals = canvas(look, |_, _, _, _| {}).absolute().inset_0();
+        (focus, reveals.into_any_element())
     }
 
     /// Brings this row into view, and the keyboard to it.
@@ -480,12 +678,73 @@ impl BrowserWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut rows = self.reveal.rows.borrow_mut();
-        let row = rows
-            .entry(label.into())
-            .or_insert_with(|| cx.focus_handle());
+        let row = self.focus_of(label, cx);
         self.reveal.wanted.set(true);
-        window.focus(row, cx);
+        window.focus(&row, cx);
+    }
+
+    /// The themes that the gallery shows now, in its order.
+    fn in_gallery(&self) -> Vec<Look> {
+        let looks = self.choices.looks;
+        let kept = self.choices.before.map_or(looks.look, |it| it.looks.look);
+        gallery(kept, self.choices.filter)
+    }
+
+    /// The theme in the gallery that has the keyboard.
+    pub(super) fn tile_with_keyboard(&self, window: &Window, cx: &App) -> Option<Look> {
+        let looks = self.in_gallery().into_iter();
+        looks
+            .into_iter()
+            .find(|&look| self.focus_of(tile(look), cx).is_focused(window))
+    }
+
+    /// An arrow key in the gallery.
+    fn step_tile(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+        let looks = self.in_gallery();
+        let now = self.tile_with_keyboard(window, cx);
+        let Some(at) = looks.iter().position(|&look| Some(look) == now) else {
+            return;
+        };
+        let to = tile_beside(at, looks.len(), self.reveal.columns.get().max(1), step);
+        self.choices.tried_by_key = false;
+        self.go_to_tile(looks[to], window, cx);
+    }
+
+    fn go_to_tile(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) {
+        self.reveal.wanted.set(true);
+        window.focus(&self.focus_of(tile(look), cx), cx);
+        cx.notify();
+    }
+
+    /// Somebody who has just tried a theme with the keyboard wants to keep it, or to go back.
+    /// The bar is far away for the Tab key otherwise.
+    pub(super) fn go_to_keep(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let is_next = std::mem::take(&mut self.choices.tried_by_key)
+            && self.choices.before.is_some()
+            && self.notice.is_none()
+            && self.tile_with_keyboard(window, cx).is_some();
+        if is_next {
+            window.focus(&self.focus_of(KEEP, cx), cx);
+            cx.notify();
+        }
+        is_next
+    }
+
+    /// One of the two buttons of the bar. With the keyboard, back to the gallery afterwards.
+    fn decide(
+        &mut self,
+        keeps: bool,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.end_trying(keeps, window, cx);
+        let is_there = self.screen() == Some(super::library::Screen::Settings)
+            && self.choices.section == Section::Look;
+        let look = self.choices.looks.look;
+        if event.is_keyboard() && is_there && self.choices.filter.shows(look) {
+            self.go_to_tile(look, window, cx);
+        }
     }
 
     // Using them
@@ -551,6 +810,110 @@ impl BrowserWindow {
         cx.refresh_windows();
     }
 
+    /// Not while a theme is only tried.
+    fn save_looks(&mut self) {
+        if self.choices.before.is_some() {
+            return;
+        }
+        let Chosen { look, dark, accent } = self.choices.looks;
+        let dark = dark.map_or("system", |dark| if dark { "dark" } else { "light" });
+        let scenes = if self.choices.scenes { "on" } else { "off" };
+        for (name, value) in [
+            (LOOK, look.setting()),
+            (THEME, dark.to_owned()),
+            (ACCENT, accent.setting()),
+            (SCENES, scenes.to_owned()),
+        ] {
+            if self.settings.get(name) != Some(&value) {
+                self.save_setting(name, value);
+            }
+        }
+    }
+
+    /// Shows a theme in the real window. If dash ends meanwhile, nothing has changed.
+    pub(super) fn try_look(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) {
+        let before = self.choices.before.unwrap_or(Before {
+            looks: self.choices.looks,
+            scenes: self.choices.scenes,
+        });
+        if look == before.looks.look {
+            if self.choices.before.is_some() {
+                self.end_trying(false, window, cx);
+            }
+            return;
+        }
+        let begins = self.choices.before.replace(before).is_none();
+        self.choices.looks.look = look;
+        self.looks_changed(window, cx);
+        if begins && !self.is_filmed() {
+            self.tell_news(News::Curious, window, cx);
+        }
+        self.place_page(window, cx);
+        cx.notify();
+    }
+
+    /// Keeps the theme that is tried, or brings back exactly what was there.
+    pub(super) fn end_trying(&mut self, keeps: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(before) = self.choices.before.take() else {
+            return;
+        };
+        if keeps {
+            self.save_looks();
+        } else {
+            self.choices.looks = before.looks;
+            self.choices.scenes = before.scenes;
+            self.looks_changed(window, cx);
+        }
+        self.place_page(window, cx);
+        cx.notify();
+    }
+
+    /// For tests.
+    pub(super) fn describe_theme(&self) -> String {
+        let tried = if self.choices.before.is_some() {
+            " tried"
+        } else {
+            ""
+        };
+        let lively = match (&self.company.it, self.company.quiet) {
+            (None, _) => "off",
+            (_, true) => "quiet",
+            _ => "usual",
+        };
+        let look = self.choices.looks.look.setting();
+        format!("{look}{tried}, lively {lively}")
+    }
+
+    /// Above the page while a theme is tried, on every tab.
+    pub(super) fn trying_bar(
+        &self,
+        theme: &'static Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.choices.before?;
+        let words = format!("You are trying {}", self.choices.looks.look.name());
+        let bar = Self::bar()
+            .id("trying")
+            .role(Role::Status)
+            .aria_label(words.clone())
+            .child(div().flex_1().min_w_0().truncate().child(words))
+            .child(
+                quiet_button("trying-cancel", "Cancel", theme).on_click(cx.listener(
+                    |this, event, window, cx| {
+                        this.decide(false, event, window, cx);
+                    },
+                )),
+            )
+            .child(
+                main_button("trying-keep", "Keep theme", theme)
+                    .track_focus(&self.focus_of(KEEP, cx).tab_index(0).tab_stop(true))
+                    .on_click(cx.listener(|this, event, window, cx| {
+                        this.decide(true, event, window, cx);
+                    })),
+            );
+        Some(bar.into_any_element())
+    }
+
     pub(super) fn set_choice(
         &mut self,
         setting: Setting,
@@ -560,22 +923,21 @@ impl BrowserWindow {
         match setting {
             Setting::Scenes(on) => {
                 self.choices.scenes = on;
-                self.save_setting(SCENES, if on { "on" } else { "off" });
+                self.save_looks();
             }
             Setting::Dark(dark) => {
                 self.choices.looks.dark = dark;
-                let name = dark.map_or("system", |dark| if dark { "dark" } else { "light" });
-                self.save_setting(THEME, name);
+                self.save_looks();
                 self.looks_changed(window, cx);
             }
             Setting::Look(look) => {
                 self.choices.looks.look = look;
-                self.save_setting(LOOK, look.setting());
+                self.save_looks();
                 self.looks_changed(window, cx);
             }
             Setting::Accent(accent) => {
                 self.choices.looks.accent = accent;
-                self.save_setting(ACCENT, accent.setting());
+                self.save_looks();
                 self.looks_changed(window, cx);
             }
             Setting::Engine(index) => {
@@ -1175,29 +1537,78 @@ impl BrowserWindow {
         let chosen = self.choices.looks;
         let scenes = self.choices.scenes;
         let sides = self.side_choice(theme, cx);
-        let cards = Look::ALL.into_iter().map(|look| {
-            self.look_card(look, LOOK_HEIGHT, theme, window, cx)
+        let filter = self.choices.filter;
+        // Beside the list of sections there is less room. Three only where whole names fit.
+        const ROOM_FOR_THREE: Pixels = px(600.);
+        let (left, _) = self.page_origin();
+        let (right, _) = self.page_margins();
+        let room = window.viewport_size().width - left - right;
+        let beside = match room >= px(760.) {
+            true => SECTION_LIST + theme::SPACE_6 * 3.,
+            false => theme::SPACE_6 * 2.,
+        };
+        let columns = if room - beside >= ROOM_FOR_THREE {
+            3
+        } else {
+            2
+        };
+        self.reveal.columns.set(columns);
+        let looks = self.in_gallery();
+        let stop = [self.tile_with_keyboard(window, cx), Some(chosen.look)];
+        let stop = stop.into_iter().flatten().find(|it| looks.contains(it));
+        let stop = stop.or(looks.first().copied());
+        let cards = looks.into_iter().map(|look| {
+            self.look_card(look, GALLERY_HEIGHT, stop, theme, window, cx)
                 .into_any_element()
         });
-        let cards: Vec<_> = cards.collect();
-        let rows = cards_in_rows(cards);
-        let solid = theme::solid_glass().filter(|_| chosen.look == Look::Glass);
-        let themes = section("Theme", theme)
+        let mut cards: Vec<_> = cards.collect();
+        // The last row is as wide as the others.
+        while !cards.len().is_multiple_of(columns) {
+            cards.push(div().flex_1().p(px(6.)).border_2().into_any_element());
+        }
+        let rows = cards_in_rows(cards, columns);
+        // One stop for the Tab key, and the arrow keys inside.
+        let tiles = div()
+            .id("gallery")
+            .key_context("Gallery")
+            .role(Role::RadioGroup)
+            .aria_label("Themes")
+            .flex()
+            .flex_col()
             .gap(theme::SPACE_3)
             .children(rows)
+            .on_action(cx.listener(|this, _: &TileUp, window, cx| {
+                this.step_tile(Step::Up, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &TileDown, window, cx| {
+                this.step_tile(Step::Down, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &TileLeft, window, cx| {
+                this.step_tile(Step::Left, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &TileRight, window, cx| {
+                this.step_tile(Step::Right, window, cx);
+            }));
+        let filters = segments(
+            "theme-filter",
+            "Show themes",
+            &["All", "Light", "Dark", "Pixel"],
+            Filter::ALL.iter().position(|&it| it == filter).unwrap_or(0),
+            theme,
+            Box::new(cx.listener(|this, &index: &usize, _, cx| {
+                this.choices.filter = Filter::ALL[index];
+                cx.notify();
+            })),
+        );
+        let solid = theme::solid_glass().filter(|_| chosen.look == Look::Glass);
+        let themes = section("Themes", theme)
+            .gap(theme::SPACE_3)
+            .child(div().flex().child(filters))
+            .child(tiles)
             .children(solid.map(|solid| {
                 let why = div().id("solid").role(Role::Status).text_color(theme.muted);
                 why.aria_label(solid.why()).child(solid.why())
             }))
-            .child(
-                self.row(
-                    "Light or dark",
-                    self.about(Preference::Dark, "Also what sites are asked to look like"),
-                    theme,
-                    cx,
-                )
-                .child(sides),
-            )
             .child(self.accent_row(theme, window, cx))
             .child(
                 self.row(
@@ -1215,6 +1626,16 @@ impl BrowserWindow {
                     )),
                 ),
             );
+
+        // Before the themes: all of them follow it, and their list is long.
+        let side_row = self
+            .row(
+                "Light or dark",
+                self.about(Preference::Dark, "Also what sites are asked to look like"),
+                theme,
+                cx,
+            )
+            .child(sides);
 
         let glow = self.glow.is_some();
         let sidebar = self.chosen_layout == super::geometry::Layout::Vertical;
@@ -1262,7 +1683,11 @@ impl BrowserWindow {
                         )),
                     ),
                 );
-        vec![themes.into_any_element(), window_part.into_any_element()]
+        vec![
+            side_row.into_any_element(),
+            themes.into_any_element(),
+            window_part.into_any_element(),
+        ]
     }
 
     fn companion_section(
@@ -1338,18 +1763,29 @@ impl BrowserWindow {
         let life = section("What it does", theme)
             .child(
                 self.row(
-                    "Show the companion",
-                    "Off: nothing about it is drawn or runs",
+                    "How lively it is",
+                    "Quiet: it still says what is going on, but never moves. Off: nothing about \
+                     it is drawn or runs",
                     theme,
                     cx,
                 )
-                .child(
-                    switch("companion-on", "Show the companion", is_on, theme).on_click(
-                        Self::on_click(cx, move |this, window, cx| {
-                            this.switch_companion(!is_on, window, cx);
-                        }),
-                    ),
-                ),
+                .child(segments(
+                    "liveliness",
+                    "How lively it is",
+                    &["Usual", "Quiet", "Off"],
+                    match (is_on, self.company.quiet) {
+                        (false, _) => 2,
+                        (true, quiet) => quiet.into(),
+                    },
+                    theme,
+                    Box::new(cx.listener(|this, &index: &usize, window, cx| {
+                        if index == 2 {
+                            return this.switch_companion(false, window, cx);
+                        }
+                        this.make_quiet(index == 1, window, cx);
+                        this.switch_companion(true, window, cx);
+                    })),
+                )),
             )
             .when(is_on, |life| {
                 life.child(
@@ -1465,103 +1901,64 @@ impl BrowserWindow {
         look: Look,
         // Of the picture.
         height: Pixels,
+        // In the gallery, pressing it shows the theme, and only "Keep theme" saves it. This is the
+        // card where the Tab key stops.
+        stop: Option<Look>,
         theme: &'static Theme,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let tries = stop.is_some();
         let chosen = self.choices.looks;
         let on = chosen.look == look;
         let accent = theme::accent_now();
-        let there = theme::build(look, theme::wants_dark(window), accent, true);
+        let side = self.choices.filter.dark().filter(|_| tries);
+        let dark = side.unwrap_or_else(|| theme::wants_dark(window));
+        let there = theme::build(look, dark, accent, true);
+        let kept = self.choices.before.map_or(chosen.look, |it| it.looks.look);
+        let state = match () {
+            _ if !tries => None,
+            _ if look == kept => Some("Current"),
+            _ if on => Some("Trying"),
+            _ if look.is_new() => Some("New"),
+            _ => None,
+        };
         let part = motion::to(
             window,
             format!("look-{}", look.name()),
             f32::from(on),
             motion::MARK,
         );
-        let line = |width: f32, color: Rgba| {
-            div()
-                .h(px(4.))
-                .w(gpui::relative(width))
-                .rounded(there.shape.small.min(px(2.)))
-                .bg(color)
-        };
-        let faint = Rgba {
-            a: 0.6,
-            ..there.muted
-        };
-        let sidebar = div()
-            .w(px(52.))
-            .h_full()
-            .p(px(6.))
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .child(
-                div()
-                    .h(px(12.))
-                    .px(px(4.))
-                    .flex()
-                    .items_center()
-                    .rounded(there.shape.small)
-                    .bg(there.selected)
-                    .child(line(0.8, there.text)),
-            )
-            .child(div().px(px(4.)).child(line(0.6, faint)))
-            .child(div().px(px(4.)).child(line(0.75, faint)));
-        let page = div()
-            .flex_1()
-            .h_full()
-            .pt(px(6.))
-            .pr(px(6.))
-            .pb(px(6.))
-            .child(
-                div()
-                    .size_full()
-                    .rounded(there.shape.small)
-                    .bg(there.page)
-                    .when(there.is_flat() || there.shape.pixels, |page| {
-                        page.border_1().border_color(there.border)
-                    })
-                    .p(px(8.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(line(0.5, there.text))
-                    .child(line(0.85, faint))
-                    .child(
-                        div()
-                            .mt(px(2.))
-                            .h(px(10.))
-                            .w(px(30.))
-                            .rounded(there.shape.small.min(px(4.)))
-                            .bg(there.accent),
-                    ),
-            );
-        // Something colorful behind it shows what see-through means.
-        let behind = gpui::linear_gradient(
-            120.,
-            gpui::linear_color_stop(gpui::rgb(0x3f7fc4), 0.),
-            gpui::linear_color_stop(gpui::rgb(0xc47a4f), 1.),
+        let (focus, reveals) = self.revealed(tile(look), cx);
+        let is_stop = stop.is_none_or(|stop| stop == look);
+        let who = self.company.it.as_ref();
+        let who = who.map(|it| (it.kind, self.coat_of(it.kind)));
+        // Made only for the cards in view. The window is drawn again for every step of the wheel.
+        let picture = canvas(
+            move |bounds, window, cx| {
+                let seen = window.content_mask().bounds.intersect(&bounds);
+                let in_view = seen.size.width > px(0.) && seen.size.height > px(0.);
+                in_view.then(|| {
+                    let mut picture = look_picture(look, there, who).into_any_element();
+                    let room = bounds.size.map(AvailableSpace::Definite);
+                    picture.prepaint_as_root(bounds.origin, room, window, cx);
+                    picture
+                })
+            },
+            |_, picture, window, cx| {
+                if let Some(mut picture) = picture {
+                    picture.paint(window, cx);
+                }
+            },
         );
-        let picture = div()
-            .h(height)
-            .w_full()
-            .overflow_hidden()
-            .rounded(there.shape.radius)
-            .bg(behind)
-            .child(
-                div()
-                    .size_full()
-                    .flex()
-                    .bg(there.chrome)
-                    .child(sidebar)
-                    .child(page),
-            );
+        let picture = picture.h(height).w_full();
         div()
             .id(SharedString::from(look.name()))
             .role(Role::RadioButton)
-            .aria_label(format!("{}. {}", look.name(), look.about()))
+            .aria_label(match state {
+                Some(state) => format!("{}. {}. {state}", look.name(), look.about()),
+                None => format!("{}. {}", look.name(), look.about()),
+            })
             .aria_selected(on)
             .relative()
             .flex_1()
@@ -1571,7 +1968,7 @@ impl BrowserWindow {
             .flex_col()
             .gap(theme::SPACE_2)
             .rounded(theme.shape.large)
-            .tab_index(0)
+            .track_focus(&focus.tab_index(0).tab_stop(is_stop))
             .border_2()
             .border_color(Rgba {
                 a: part.clamp(0., 1.),
@@ -1579,12 +1976,32 @@ impl BrowserWindow {
             })
             .focus_visible(|card| card.border_color(theme.text))
             .child(surface(theme.hover, theme.selected, theme.shape.large).grow(px(2.)))
+            .when(tries, |card| card.child(reveals))
             .child(picture)
             .child(
                 div()
                     .px(px(4.))
                     .pb(px(2.))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(look.name()))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(theme::SPACE_1)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(look.name()),
+                            )
+                            .children(state.map(|state| {
+                                div()
+                                    .flex_none()
+                                    .text_size(theme::TEXT_SMALL)
+                                    .text_color(theme.muted)
+                                    .child(state)
+                            })),
+                    )
                     .child(
                         div()
                             .truncate()
@@ -1593,8 +2010,14 @@ impl BrowserWindow {
                             .child(look.about()),
                     ),
             )
-            .on_click(Self::on_click(cx, move |this, window, cx| {
-                this.set_choice(Setting::Look(look), window, cx);
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if tries {
+                    this.choices.tried_by_key = event.is_keyboard();
+                    this.try_look(look, window, cx);
+                } else {
+                    this.set_choice(Setting::Look(look), window, cx);
+                }
+                cx.notify();
             }))
     }
 
@@ -2185,6 +2608,37 @@ impl BrowserWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arrow_keys_stay_in_the_gallery() {
+        use Step::*;
+        for (at, all, columns, step, to) in [
+            (0, 16, 3, Up, 0),
+            (0, 16, 3, Left, 0),
+            (0, 16, 3, Down, 3),
+            (4, 16, 3, Up, 1),
+            (2, 16, 3, Right, 3),
+            // The last row has one theme only.
+            (14, 16, 3, Down, 15),
+            (15, 16, 3, Down, 15),
+            (15, 16, 3, Right, 15),
+            (13, 16, 2, Down, 15),
+            (0, 1, 2, Down, 0),
+        ] {
+            assert_eq!(tile_beside(at, all, columns, step), to, "{at} of {all}");
+        }
+    }
+
+    #[test]
+    fn the_gallery_begins_with_the_present_theme() {
+        let all = gallery(Look::Monsoon, Filter::All);
+        assert_eq!(all[..3], [Look::Monsoon, Look::Gothic, Look::Berry]);
+        assert_eq!(all.len(), Look::ALL.len());
+        assert!(!gallery(Look::Ink, Filter::Light).contains(&Look::Ink));
+        let pixel = gallery(Look::Dash, Filter::Pixel);
+        assert_eq!(pixel.first(), Some(&Look::Gothic));
+        assert_eq!(pixel.last(), Some(&Look::Arcade));
+    }
 
     #[test]
     fn everything_that_can_be_deleted_is_remembered_until_it_is() {

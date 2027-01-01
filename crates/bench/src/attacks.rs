@@ -4,7 +4,11 @@ use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
-    path::Path,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::Duration,
 };
@@ -346,10 +350,41 @@ fn names(port: u16, own: u16) -> Result<Checks> {
     Ok(checks)
 }
 
+/// Has a file open from the moment it is there, and lets everybody else do what they want with it.
+struct Scanner {
+    over: Arc<AtomicBool>,
+    thread: thread::JoinHandle<bool>,
+}
+
+impl Scanner {
+    fn of(file: PathBuf) -> Self {
+        let over = Arc::new(AtomicBool::new(false));
+        let end = over.clone();
+        let thread = thread::spawn(move || {
+            let mut open = None;
+            while !end.load(Ordering::Relaxed) {
+                // Rust shares reading, writing and deleting unless it is told otherwise.
+                open = open.or_else(|| fs::File::open(&file).ok());
+                thread::sleep(Duration::from_millis(5));
+            }
+            open.is_some()
+        });
+        Self { over, thread }
+    }
+
+    /// Returns whether it had the file.
+    fn end(self) -> bool {
+        self.over.store(true, Ordering::Relaxed);
+        self.thread.join().unwrap_or_default()
+    }
+}
+
 fn liars(port: u16, own: u16) -> Result<Checks> {
     let home = Profile::new()?;
     let mut checks = Checks::new();
     let mut test = Test::start(port, &home.0, &["plain"])?;
+    // Something looks at one of them for longer, as a virus scanner may.
+    let scanner = Scanner::of(home.0.join("downloads").join("petabyte.bin"));
     let lies = [
         "short",
         "two-lengths",
@@ -375,7 +410,10 @@ fn liars(port: u16, own: u16) -> Result<Checks> {
         }
         test.log.quiet(&test.dash, 1000);
     }
-    test.log.quiet(&test.dash, 2500);
+    test.log.quiet(&test.dash, 3000);
+    let had_it = scanner.end();
+    checks.push(("a scanner had the file", had_it.to_string(), "true"));
+    test.log.quiet(&test.dash, 4000);
     let mut whole = Vec::new();
     for file in everything(&home.0.join("downloads")) {
         let name = file
@@ -389,6 +427,18 @@ fn liars(port: u16, own: u16) -> Result<Checks> {
     }
     whole.sort();
     println!("     left in the folder: {whole:?}");
+    if std::env::var_os("DASH_ATTACKS_LOG").is_some() {
+        for line in test.log.0.iter().filter(|it| it.starts_with("file ")) {
+            println!("     {line}");
+        }
+        for file in everything(&home.0) {
+            if file.extension().is_some_and(|it| it == "log") {
+                let text = fs::read_to_string(&file).unwrap_or_default();
+                let lines = text.lines().filter(|it| it.contains("download"));
+                lines.for_each(|it| println!("     LOG {it}"));
+            }
+        }
+    }
     let half = whole.iter();
     let half = half.filter(|it| it.starts_with("short") || it.starts_with("petabyte"));
     checks.push((
@@ -636,15 +686,15 @@ fn driven() -> Result<Checks> {
     ];
     let mut refused = 0;
     for case in cases {
-        let mut dash =
+        let mut dash = crate::guard::start(
             std::process::Command::new(std::env::current_exe()?.with_file_name("dash.exe"))
                 .args(case)
                 .args(["--at", "60,60,900,700"])
                 .env("LOCALAPPDATA", &home.0)
                 .stdin(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::null())
-                .spawn()?;
+                .stdout(std::process::Stdio::null()),
+        )?;
         let end = std::time::Instant::now() + Duration::from_secs(5);
         let ended = loop {
             if let Some(status) = dash.try_wait()? {

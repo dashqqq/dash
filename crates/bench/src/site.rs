@@ -231,6 +231,8 @@ fn page(path: &str) -> (&'static str, String) {
         "/story" => ("text/html", STORY.into()),
         "/words" => ("text/html", WORDS.into()),
         "/steps" => ("text/html", STEPS.into()),
+        "/find-from" => ("text/html", FIND_FROM.into()),
+        "/warns-later" => ("text/html", WARNS_LATER.into()),
         "/story-plain" => ("text/html", STORY.replace("onload = () => getSelection().selectAllChildren(part);", "")),
         "/story-ears" => ("text/html", STORY.replace("onload = () => getSelection().selectAllChildren(part);", "onload = () => getSelection().selectAllChildren(part); for (const n of ['mousedown','mouseup','auxclick','blur','focus']) addEventListener(n, e => document.title += ' ' + n);")),
         "/counter" => ("text/html", COUNTER.into()),
@@ -316,8 +318,11 @@ because a page is more than its menus. It goes on for a while, so that there is 
 
 /// Steps to give to the companion.
 const STEPS: &str = r#"<!doctype html><meta charset=utf-8><title>Steps</title>
-<style>button{display:block;height:30px;user-select:none} #wide{word-break:break-all}</style>
+<style>button{height:30px;margin:0 6px 4px 0;user-select:none} #wide{word-break:break-all}</style>
 <ol id=four><li>Open the case.<li>Take &lt;b&gt;it&lt;/b&gt; out &amp; look.<li>नमस्ते 👨‍👩‍👧<li>Close the case.</ol>
+<ol id=pictured><li>Look at it.<br><img width=40 height=24 alt="inside picture" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>"><li>Turn it.</ol>
+<img width=40 height=24 alt="outside picture" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>">
+<div id=warned><ol><li>Unplug it.<table><tr><td><div>WARNING</div></td><td><div>It may be hot. Wait an hour.</div></td></tr></table><li>Open it.<p>Note: Keep the screws.</p><li>Close it.</ol></div>
 <p id=one>Only this</p><p id=wide>long</p><div id=many style="height:120px;overflow:hidden"></div>
 <input id=field value="typed here" aria-label="typed here">
 <input id=secret type=password value="hunter two" aria-label=secret>
@@ -327,7 +332,7 @@ wide.textContent = 'é'.repeat(501);
 for (let n = 0; n < 31; n++) many.append(Object.assign(document.createElement('div'), { textContent: 'line ' + n }));
 const all = it => () => { document.activeElement.blur(); getSelection().selectAllChildren(it); };
 const jobs = {
-  Four: all(four), One: all(one), 'Too long': all(wide), 'Too many': all(many),
+  Four: all(four), One: all(one), 'With picture': all(pictured), 'With warnings': all(warned), 'Too long': all(wide), 'Too many': all(many),
   'A field': () => { field.focus(); field.select(); },
   'A password': () => { secret.focus(); secret.select(); },
   'An editor': () => { editor.focus(); getSelection().selectAllChildren(editor); },
@@ -338,6 +343,38 @@ for (const [name, job] of Object.entries(jobs)) {
   button.onmousedown = event => event.preventDefault();
   button.onclick = job;
   document.body.prepend(button);
+}
+</script>"#;
+
+/// Brings a program after a moment, so that the user can be somewhere else by then.
+const WARNS_LATER: &str = r#"<!doctype html><title>Later</title>
+<script>setTimeout(() => { location = '/get/warns.held.exe'; }, 2500)</script>"#;
+
+/// The same words five times, and each can be selected as a user or a page does it.
+const FIND_FROM: &str = r#"<!doctype html><title>Find from</title>
+<style>button{height:30px;user-select:none}p,h2{margin:9px}</style>
+<h2 id=one>green gate</h2><p id=two>a green gate here</p><p id=three>the <b>green</b> gate there</p>
+<h2 id=four>green gate</h2><p id=five>last green gate</p>
+<script>
+const all = [one, two, three, four, five];
+const pick = (from, start, to, end) => getSelection().setBaseAndExtent(from, start, to, end);
+const jobs = {};
+for (const [at, it] of all.entries()) {
+  const first = it.firstChild, last = it.lastChild;
+  const start = first.data.indexOf('green');
+  const inside = start < 0 ? [it.children[0].firstChild, 0] : [first, start];
+  const end = [last, start < 0 ? 5 : start + 10];
+  jobs['exact ' + (at + 1)] = () => pick(...inside, ...end);
+  if (last.data.length > end[1]) jobs['space ' + (at + 1)] = () => pick(...inside, last, end[1] + 1);
+  if (start > 0) jobs['before ' + (at + 1)] = () => pick(first, start - 1, ...end);
+  if (start === 0) jobs['block ' + (at + 1)] = () => pick(...inside, all[at + 1], 0);
+}
+for (const [name, job] of Object.entries(jobs)) {
+  const button = document.createElement('button');
+  button.textContent = name;
+  button.onmousedown = event => event.preventDefault();
+  button.onclick = job;
+  document.body.append(button);
 }
 </script>"#;
 

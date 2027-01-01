@@ -70,6 +70,8 @@ enum Line {
     /// Asks dash's own window what Windows asks before it shuts down.
     SessionEnd,
     PcLocks,
+    /// The screen has another scaling now, in percent.
+    Scale(u16),
     /// The Alt key in a page, as dash's window notices it.
     Alt,
     Describe,
@@ -258,10 +260,13 @@ fn parse(line: &str) -> Option<Line> {
         "test-contrast" => return Some(Line::Contrast(on(word())?)),
         "test-session-end" => return Some(Line::SessionEnd),
         "test-pc-locks" => return Some(Line::PcLocks),
+        "test-scale" => return Some(Line::Scale(word()?.parse().ok()?)),
         // "on", "off", or the name of one.
         "companion" => match word()? {
             "on" => Control::SwitchCompanion(true),
             "off" => Control::SwitchCompanion(false),
+            "quiet" => Control::QuietCompanion(true),
+            "usual" => Control::QuietCompanion(false),
             "where" => Control::AskCompanion,
             name => Control::Companion(name.to_owned()),
         },
@@ -522,6 +527,11 @@ pub fn listen(windows: Windows, cx: &AsyncApp) {
                     if let Ok(host) = host {
                         let may_end = messages::ask(host);
                         say(&format!("session may end {may_end}"));
+                    }
+                }
+                Some(Line::Scale(percent)) => {
+                    if let Ok(host) = window.update(cx, |view, _, _| view.host()) {
+                        messages::pretend_scale(host, percent);
                     }
                 }
                 Some(Line::PcLocks) => {

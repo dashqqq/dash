@@ -326,11 +326,11 @@ impl BrowserWindow {
                     .into_any_element()
             }
             (_, 1) => {
-                let cards = Look::ALL.into_iter();
+                let cards = Look::FIRST.into_iter();
                 let cards: Vec<_> = cards
                     .map(|look| {
                         let height = (place.half(theme).1 - LOOK_WORDS).max(LOOK_HEIGHT);
-                        self.look_card(look, height, theme, window, cx)
+                        self.look_card(look, height, None, theme, window, cx)
                             .into_any_element()
                     })
                     .collect();
@@ -338,7 +338,7 @@ impl BrowserWindow {
                     .flex()
                     .flex_col()
                     .gap(theme::SPACE_2)
-                    .children(cards_in_rows(cards))
+                    .children(cards_in_rows(cards, 3))
                     .into_any_element()
             }
             (_, ADS) => self.ads_choice(theme, window, cx).into_any_element(),

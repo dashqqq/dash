@@ -19,7 +19,7 @@ use crate::companion::News;
 use crate::{
     Action,
     checksum::{self, Check},
-    downloads::{Commands, Item, Phase, Retry, is_helper},
+    downloads::{Commands, Item, Phase, Piece, Retry, is_helper},
     icons,
     popup::{Choice, DownloadRow, Row, RowButton},
     speeds::{Pace, Yields},
@@ -55,6 +55,9 @@ pub enum DownloadAction {
     /// Compares it with the checksum that the user copied. Again to stop.
     Check,
 }
+
+/// How often dash tries to give a part another name, once a second.
+const PART_TRIES: u32 = 10;
 
 impl BrowserWindow {
     // What the engine reports
@@ -123,6 +126,9 @@ impl BrowserWindow {
             cx.notify();
         }
         self.look_at_parts(false, window, cx);
+        for piece in self.downloads.take_pieces() {
+            self.name_part(piece, window, cx);
+        }
         self.look_for_twins(window, cx);
         let more = changed.is_some() || !commands.is_empty();
         self.command_downloads(commands);
@@ -138,8 +144,8 @@ impl BrowserWindow {
                     self.learn_speed(id);
                 }
                 self.download_ended(tab, ok, cx);
-                if !ok {
-                    self.name_part(id, window, cx);
+                if !ok && let Some(piece) = self.downloads.leaves(id) {
+                    self.name_part(piece, window, cx);
                 }
             }
         }
@@ -330,17 +336,26 @@ impl BrowserWindow {
         }
     }
 
-    /// The engine can leave a part under the name of the whole file.
-    fn name_part(&self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((path, began, total, seen)) = self.downloads.leaves(id) else {
-            return;
-        };
+    /// The engine can leave a part under the name of the whole file. Nobody may take it for that.
+    fn name_part(&self, piece: Piece, window: &mut Window, cx: &mut Context<Self>) {
+        let Piece { id, path, ended } = piece;
         let (file, private) = (path.clone(), self.private);
-        let closed = cx.background_executor().timer(Duration::from_secs(1));
+        let timer = cx.background_executor().clone();
         let found = cx.background_spawn(async move {
-            // The engine still has it open for a moment.
-            closed.await;
-            let found = storage::settle_failed(&file, began, total, seen);
+            let mut first = storage::First::default();
+            let mut found = storage::Found::Unsure;
+            // The engine still has it open for a moment, and then perhaps a virus scanner.
+            for _ in 0..PART_TRIES {
+                timer.timer(Duration::from_secs(1)).await;
+                found = storage::settle_failed(&file, &ended, &mut first);
+                if found != storage::Found::Unsure || !first.is_known() {
+                    break;
+                }
+            }
+            if found == storage::Found::Unsure {
+                let is_known = first.is_known();
+                tracing::warn!(is_known, "what a failed download left keeps its name");
+            }
             // Nobody can go on with it, and the window leaves nothing.
             if let storage::Found::Renamed(part) = &found
                 && private
@@ -619,13 +634,14 @@ impl BrowserWindow {
         };
         if !item.is_document() {
             // It is in that list already.
+            let keyboard = !self.popup.clicked && window.last_input_was_keyboard();
             if self.tabs.active().page == Page::Loaded {
                 self.hide_popup(cx);
-                self.command_active(ViewCommand::ShowDownloadWarnings);
+                self.command_active(ViewCommand::ShowDownloadWarnings { keyboard });
             } else if let Some(tab) = self.tabs.list().iter().find(|tab| tab.page == Page::Loaded) {
                 let tab = tab.id;
                 self.select_tab(tab, window, cx);
-                self.command_page(tab, ViewCommand::ShowDownloadWarnings);
+                self.command_page(tab, ViewCommand::ShowDownloadWarnings { keyboard });
             }
             return;
         }

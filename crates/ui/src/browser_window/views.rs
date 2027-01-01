@@ -671,6 +671,8 @@ impl BrowserWindow {
             .flex_col()
             .gap(theme::SPACE_1)
             .px(theme::SPACE_2)
+            // First, so that everything else is in front of it.
+            .children(self.ledge_scene(theme))
             .child(
                 div()
                     .flex()
@@ -1270,6 +1272,9 @@ impl BrowserWindow {
         }
         if let Some(Notice::Update(about)) = self.notice {
             return Some(self.update_bar(about, theme, cx).into_any_element());
+        }
+        if self.notice.is_none() {
+            return self.trying_bar(theme, cx);
         }
         // Where the button only says "I know", a second one to dismiss it would do the same.
         let has_choice = !matches!(

@@ -55,6 +55,8 @@ pub struct Shape {
     pub bar: bool,
     /// Titles are drawn in large pixels, and things move in steps.
     pub pixels: bool,
+    /// The edge of the address bar stands out as much as a button.
+    pub framed: bool,
 }
 
 const ROUND: Shape = Shape {
@@ -66,6 +68,7 @@ const ROUND: Shape = Shape {
     tab: every_corner(8.),
     bar: false,
     pixels: false,
+    framed: false,
 };
 
 /// Tabs like pills.
@@ -104,6 +107,150 @@ const LEAFY: Shape = Shape {
     ..ROUND
 };
 
+/// Chipped stone. The selected tab has the shoulders of an arch.
+const CHIPPED: Shape = Shape {
+    small: px(2.),
+    radius: px(4.),
+    large: px(8.),
+    tab: Corners {
+        top_left: px(16.),
+        top_right: px(16.),
+        bottom_right: px(2.),
+        bottom_left: px(2.),
+    },
+    bar: true,
+    framed: true,
+    ..ROUND
+};
+
+/// Letters, with one turned corner.
+const POSTAL: Shape = Shape {
+    small: px(6.),
+    radius: px(11.),
+    large: px(14.),
+    tab: Corners {
+        top_left: px(11.),
+        top_right: px(18.),
+        bottom_right: px(11.),
+        bottom_left: px(11.),
+    },
+    framed: true,
+    ..ROUND
+};
+
+/// Soft, like a chair that one stays in.
+const HOMELY: Shape = Shape {
+    small: px(5.),
+    radius: px(9.),
+    large: px(12.),
+    tab: every_corner(9.),
+    bar: true,
+    framed: true,
+    ..ROUND
+};
+
+/// Straight, with one corner cut.
+const WIRED: Shape = Shape {
+    small: px(2.),
+    radius: px(3.),
+    large: px(4.),
+    tab: Corners {
+        top_left: px(2.),
+        top_right: px(14.),
+        bottom_right: px(2.),
+        bottom_left: px(2.),
+    },
+    bar: true,
+    framed: true,
+    ..ROUND
+};
+
+/// Round, with one pointed end like a petal.
+const PETAL: Shape = Shape {
+    small: px(7.),
+    radius: px(13.),
+    large: px(16.),
+    tab: Corners {
+        top_left: px(16.),
+        top_right: px(3.),
+        bottom_right: px(16.),
+        bottom_left: px(16.),
+    },
+    framed: true,
+    ..ROUND
+};
+
+/// Like something that has grown: large above, small below.
+const GROWN: Shape = Shape {
+    small: px(8.),
+    radius: px(12.),
+    large: px(18.),
+    tab: Corners {
+        top_left: px(18.),
+        top_right: px(18.),
+        bottom_right: px(6.),
+        bottom_left: px(6.),
+    },
+    framed: true,
+    ..ROUND
+};
+
+/// Cut like ice.
+const FACET: Shape = Shape {
+    small: px(3.),
+    radius: px(5.),
+    large: px(6.),
+    tab: Corners {
+        top_left: px(12.),
+        top_right: px(3.),
+        bottom_right: px(12.),
+        bottom_left: px(3.),
+    },
+    framed: true,
+    ..ROUND
+};
+
+/// Round like a porthole.
+const DOCKED: Shape = Shape {
+    small: px(9.),
+    radius: px(16.),
+    large: px(20.),
+    tab: every_corner(18.),
+    framed: true,
+    ..ROUND
+};
+
+/// As round as it gets.
+const GLOSSY: Shape = Shape {
+    small: px(10.),
+    radius: px(17.),
+    large: px(22.),
+    tab: Corners {
+        top_left: px(18.),
+        top_right: px(18.),
+        bottom_right: px(18.),
+        bottom_left: px(4.),
+    },
+    framed: true,
+    ..ROUND
+};
+
+/// Like the back of a book.
+const BOUND: Shape = Shape {
+    small: px(3.),
+    radius: px(6.),
+    large: px(8.),
+    tab: Corners {
+        top_left: px(3.),
+        top_right: px(10.),
+        bottom_right: px(10.),
+        bottom_left: px(3.),
+    },
+    bar: true,
+    framed: true,
+    ..ROUND
+};
+
 const fn every_corner(radius: f32) -> Corners<Pixels> {
     Corners {
         top_left: px(radius),
@@ -122,6 +269,7 @@ const SQUARE: Shape = Shape {
     tab: every_corner(0.),
     bar: false,
     pixels: true,
+    framed: false,
 };
 
 /// The colors that a theme chooses. The others follow from them.
@@ -150,16 +298,36 @@ pub enum Look {
     Dusk,
     Monsoon,
     Arcade,
+    Gothic,
+    Berry,
+    AfterHours,
+    Neon,
+    Sakura,
+    Meadow,
+    Frost,
+    Orbit,
+    Lagoon,
+    Library,
 }
 
 impl Look {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 16] = [
         Self::Dash,
         Self::Glass,
         Self::Ink,
         Self::Dusk,
         Self::Monsoon,
         Self::Arcade,
+        Self::Gothic,
+        Self::Berry,
+        Self::AfterHours,
+        Self::Neon,
+        Self::Sakura,
+        Self::Meadow,
+        Self::Frost,
+        Self::Orbit,
+        Self::Lagoon,
+        Self::Library,
     ];
 
     pub fn name(self) -> &'static str {
@@ -170,7 +338,58 @@ impl Look {
             Self::Dusk => "Dusk",
             Self::Monsoon => "Monsoon",
             Self::Arcade => "Arcade",
+            Self::Gothic => "Gothic Midnight",
+            Self::Berry => "Berry Post",
+            Self::AfterHours => "After Hours",
+            Self::Neon => "Neon Circuit",
+            Self::Sakura => "Sakura Station",
+            Self::Meadow => "Meadow Mail",
+            Self::Frost => "Frostline",
+            Self::Orbit => "Orbit",
+            Self::Lagoon => "Lagoon",
+            Self::Library => "Velvet Library",
         }
+    }
+
+    /// The first steps show these. All of them are in Settings.
+    pub const FIRST: [Self; 6] = [
+        Self::Dash,
+        Self::Glass,
+        Self::Ink,
+        Self::Dusk,
+        Self::Monsoon,
+        Self::Arcade,
+    ];
+
+    /// Came with this version.
+    pub fn is_new(self) -> bool {
+        matches!(
+            self,
+            Self::Gothic
+                | Self::Berry
+                | Self::AfterHours
+                | Self::Neon
+                | Self::Sakura
+                | Self::Meadow
+                | Self::Frost
+                | Self::Orbit
+                | Self::Lagoon
+                | Self::Library
+        )
+    }
+
+    /// Whether there is a picture around the ledge in the sidebar as well.
+    pub fn has_ledge_scene(self) -> bool {
+        self.is_new()
+    }
+
+    pub fn has_light(self) -> bool {
+        self != Self::Ink
+    }
+
+    /// Its picture is made of large pixels.
+    pub fn is_pixel(self) -> bool {
+        self == Self::Arcade || self.is_new()
     }
 
     /// In a few words, for Settings.
@@ -182,11 +401,21 @@ impl Look {
             Self::Dusk => "Warm paper, glowing embers",
             Self::Monsoon => "Wet leaves and rain",
             Self::Arcade => "Square, bold, a bit silly",
+            Self::Gothic => "A ruin, a large moon, lit windows",
+            Self::Berry => "Stamps, letters and strawberries",
+            Self::AfterHours => "One lamp, rain on the window",
+            Self::Neon => "Night train, wet streets",
+            Self::Sakura => "A cherry tree beside the railway",
+            Self::Meadow => "Mossy roof, tall sunflowers",
+            Self::Frost => "Clear ice below northern lights",
+            Self::Orbit => "Rings, stars, an observatory",
+            Self::Lagoon => "A coral reef and clear bubbles",
+            Self::Library => "Old books, brass and a red chair",
         }
     }
 
     pub fn setting(self) -> String {
-        self.name().to_lowercase()
+        self.name().to_lowercase().replace(' ', "-")
     }
 
     pub fn from_setting(text: &str) -> Option<Self> {
@@ -349,6 +578,286 @@ impl Look {
                 accent: 0xb3124f,
                 glow: 0.3,
                 shape: SQUARE,
+            },
+            (Self::Gothic, true) => Paint {
+                dark: true,
+                chrome: 0x171320ff,
+                page: 0x1c1728ff,
+                raised: 0x272036ff,
+                hover: 0x292239ff,
+                selected: 0x382f4eff,
+                border: 0x4b4066ff,
+                text: 0xf0eaf4ff,
+                muted: 0xb8adcbff,
+                accent: 0xcba9ff,
+                glow: 0.7,
+                shape: CHIPPED,
+            },
+            (Self::Gothic, false) => Paint {
+                dark: false,
+                chrome: 0xe4deecff,
+                page: 0xf3eff7ff,
+                raised: 0xfcfafeff,
+                hover: 0xd8d0e3ff,
+                selected: 0xcac0d9ff,
+                border: 0xb5a9c8ff,
+                text: 0x211a2fff,
+                muted: 0x4f4562ff,
+                accent: 0x6a3fb0,
+                glow: 0.3,
+                shape: CHIPPED,
+            },
+            (Self::Berry, true) => Paint {
+                dark: true,
+                chrome: 0x2b1b26ff,
+                page: 0x36212eff,
+                raised: 0x432b3aff,
+                hover: 0x412a38ff,
+                selected: 0x54374aff,
+                border: 0x69475dff,
+                text: 0xfbedf1ff,
+                muted: 0xd3b4c2ff,
+                accent: 0xffaac9,
+                glow: 0.7,
+                shape: POSTAL,
+            },
+            (Self::Berry, false) => Paint {
+                dark: false,
+                chrome: 0xfbe0e8ff,
+                page: 0xfff1f5ff,
+                raised: 0xfffcfcff,
+                hover: 0xf6d0dbff,
+                selected: 0xf0c0ceff,
+                border: 0xe0a9baff,
+                text: 0x3a1624ff,
+                muted: 0x6e3f50ff,
+                accent: 0xb3264f,
+                glow: 0.3,
+                shape: POSTAL,
+            },
+            (Self::AfterHours, true) => Paint {
+                dark: true,
+                chrome: 0x151729ff,
+                page: 0x1a1c33ff,
+                raised: 0x25284aff,
+                hover: 0x272a4aff,
+                selected: 0x343863ff,
+                border: 0x454a7cff,
+                text: 0xf0edf9ff,
+                muted: 0xb4b3d3ff,
+                accent: 0xabb4ff,
+                glow: 0.7,
+                shape: HOMELY,
+            },
+            (Self::AfterHours, false) => Paint {
+                dark: false,
+                chrome: 0xd8deefff,
+                page: 0xeff2fbff,
+                raised: 0xfdfcffff,
+                hover: 0xcad2e8ff,
+                selected: 0xb6c1e2ff,
+                border: 0x9fabd0ff,
+                text: 0x1d1f36ff,
+                muted: 0x3c4163ff,
+                accent: 0x4a53b8,
+                glow: 0.3,
+                shape: HOMELY,
+            },
+            (Self::Neon, true) => Paint {
+                dark: true,
+                chrome: 0x080e1bff,
+                page: 0x0c1424ff,
+                raised: 0x142036ff,
+                hover: 0x16243cff,
+                selected: 0x1e3352ff,
+                border: 0x2c4a6cff,
+                text: 0xe6f6f8ff,
+                muted: 0xa3bccbff,
+                accent: 0x5ce9e1,
+                glow: 0.7,
+                shape: WIRED,
+            },
+            (Self::Neon, false) => Paint {
+                dark: false,
+                chrome: 0xd5e8edff,
+                page: 0xedf7f9ff,
+                raised: 0xfbfeffff,
+                hover: 0xc6dee5ff,
+                selected: 0xb2d0d9ff,
+                border: 0x93bac6ff,
+                text: 0x0c222aff,
+                muted: 0x38545eff,
+                accent: 0x0a6c74,
+                glow: 0.3,
+                shape: WIRED,
+            },
+            (Self::Library, true) => Paint {
+                dark: true,
+                chrome: 0x1e1413ff,
+                page: 0x271b1aff,
+                raised: 0x332423ff,
+                hover: 0x3c2a27ff,
+                selected: 0x55322fff,
+                border: 0x7a5140ff,
+                text: 0xf6ebd7ff,
+                muted: 0xcdb79cff,
+                accent: 0xe9bb77,
+                glow: 0.7,
+                shape: BOUND,
+            },
+            (Self::Library, false) => Paint {
+                dark: false,
+                chrome: 0xe9d8b9ff,
+                page: 0xf6ebd7ff,
+                raised: 0xfefaf0ff,
+                hover: 0xdfcaa4ff,
+                selected: 0xd3b688ff,
+                border: 0xb3925fff,
+                text: 0x2e1d18ff,
+                muted: 0x5a4032ff,
+                accent: 0x7f2a38,
+                glow: 0.3,
+                shape: BOUND,
+            },
+            (Self::Lagoon, true) => Paint {
+                dark: true,
+                chrome: 0x071f23ff,
+                page: 0x0b292dff,
+                raised: 0x11373bff,
+                hover: 0x143f43ff,
+                selected: 0x1a5557ff,
+                border: 0x2a7776ff,
+                text: 0xe2fbf4ff,
+                muted: 0x9fcfc6ff,
+                accent: 0x67e2bd,
+                glow: 0.7,
+                shape: GLOSSY,
+            },
+            (Self::Lagoon, false) => Paint {
+                dark: false,
+                chrome: 0xb9efdfff,
+                page: 0xe2fbf4ff,
+                raised: 0xfafffdff,
+                hover: 0xa5e6d3ff,
+                selected: 0x86dac2ff,
+                border: 0x5cb9a0ff,
+                text: 0x0a2b2cff,
+                muted: 0x2f5553ff,
+                accent: 0x04665a,
+                glow: 0.3,
+                shape: GLOSSY,
+            },
+            (Self::Orbit, true) => Paint {
+                dark: true,
+                chrome: 0x0b0a19ff,
+                page: 0x100f22ff,
+                raised: 0x1a1833ff,
+                hover: 0x1f1c3dff,
+                selected: 0x2d2859ff,
+                border: 0x4a438aff,
+                text: 0xefedffff,
+                muted: 0xb3aed4ff,
+                accent: 0xb7acff,
+                glow: 0.7,
+                shape: DOCKED,
+            },
+            (Self::Orbit, false) => Paint {
+                dark: false,
+                chrome: 0xdcd5fcff,
+                page: 0xf1edffff,
+                raised: 0xfdfcffff,
+                hover: 0xcabff6ff,
+                selected: 0xb8abf1ff,
+                border: 0x9b8ce0ff,
+                text: 0x1e1a38ff,
+                muted: 0x3f3869ff,
+                accent: 0x4a35a8,
+                glow: 0.3,
+                shape: DOCKED,
+            },
+            (Self::Frost, true) => Paint {
+                dark: true,
+                chrome: 0x081a28ff,
+                page: 0x0b2032ff,
+                raised: 0x122c43ff,
+                hover: 0x15344dff,
+                selected: 0x1d4766ff,
+                border: 0x2f6488ff,
+                text: 0xe8f7ffff,
+                muted: 0xa6c6d9ff,
+                accent: 0x91d9ff,
+                glow: 0.7,
+                shape: FACET,
+            },
+            (Self::Frost, false) => Paint {
+                dark: false,
+                chrome: 0xd3eafaff,
+                page: 0xeef8ffff,
+                raised: 0xfcfeffff,
+                hover: 0xc3e0f3ff,
+                selected: 0xaad2ecff,
+                border: 0x88bbdbff,
+                text: 0x0d2838ff,
+                muted: 0x3a5a6dff,
+                accent: 0x0b6394,
+                glow: 0.3,
+                shape: FACET,
+            },
+            (Self::Meadow, true) => Paint {
+                dark: true,
+                chrome: 0x13211cff,
+                page: 0x182a23ff,
+                raised: 0x21372dff,
+                hover: 0x263f33ff,
+                selected: 0x34533fff,
+                border: 0x4b7056ff,
+                text: 0xf1f4dfff,
+                muted: 0xb4c6a9ff,
+                accent: 0xb9de88,
+                glow: 0.7,
+                shape: GROWN,
+            },
+            (Self::Meadow, false) => Paint {
+                dark: false,
+                chrome: 0xe2e8c8ff,
+                page: 0xf4f7e6ff,
+                raised: 0xfdfef6ff,
+                hover: 0xd6deb8ff,
+                selected: 0xc5d2a2ff,
+                border: 0xa8b985ff,
+                text: 0x22301fff,
+                muted: 0x475840ff,
+                accent: 0x3f6b22,
+                glow: 0.3,
+                shape: GROWN,
+            },
+            (Self::Sakura, true) => Paint {
+                dark: true,
+                chrome: 0x1e1a2bff,
+                page: 0x251f35ff,
+                raised: 0x31293fff,
+                hover: 0x372e48ff,
+                selected: 0x4a3a58ff,
+                border: 0x65506fff,
+                text: 0xfff1eaff,
+                muted: 0xcdb7c4ff,
+                accent: 0xf9a6bb,
+                glow: 0.7,
+                shape: PETAL,
+            },
+            (Self::Sakura, false) => Paint {
+                dark: false,
+                chrome: 0xf9e8dcff,
+                page: 0xfff3eeff,
+                raised: 0xfffcfaff,
+                hover: 0xf4dacfff,
+                selected: 0xf2c9caff,
+                border: 0xdba5adff,
+                text: 0x36212cff,
+                muted: 0x6f4d5bff,
+                accent: 0xb0325a,
+                glow: 0.3,
+                shape: PETAL,
             },
         }
     }
@@ -674,6 +1183,8 @@ impl Theme {
     pub fn field_line(&self) -> Rgba {
         if self.is_high_contrast() || self.shape.pixels || self.is_flat() {
             self.border
+        } else if self.shape.framed {
+            seen_on(self.border, &[solid(self.chrome), self.raised, self.page])
         } else if self.is_dark() {
             self.raised
         } else {
@@ -881,6 +1392,22 @@ mod tests {
             for around in [theme.chrome, theme.raised, theme.page] {
                 let found = contrast(theme.field_line(), over(around, gpui::white().into()));
                 assert!(found >= 2., "{look:?}: {found}");
+            }
+        }
+    }
+
+    /// The rule for themes since beta.4, light and dark. The older ones are as they were approved.
+    #[test]
+    fn the_address_bar_of_new_themes_stands_out() {
+        for look in Look::ALL.into_iter().filter(|look| look.is_new()) {
+            for dark in [true, false] {
+                let theme = build(look, dark, None, true);
+                for around in [theme.chrome, theme.raised, theme.page] {
+                    let around = over(around, gpui::white().into());
+                    let found = contrast(theme.field_line(), around);
+                    println!("{look:?} dark {dark}: {found:.2}");
+                    assert!(found >= 3., "{look:?} dark {dark}: {found}");
+                }
             }
         }
     }

@@ -20,7 +20,7 @@ members = [
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false
@@ -43,6 +43,8 @@ anyhow = "1"
 futures = "0.3"
 # GPUI is pre-1.0. Pin exactly and upgrade both together.
 gpui = "=0.3.0"
+# Only its type for a picture in memory, which GPUI takes. GPUI brings the same version.
+image = { version = "=0.25.10", default-features = false }
 gpui_platform = "=0.3.0"
 gpui_platform_windows = "=0.3.0"
 raw-window-handle = "0.6"

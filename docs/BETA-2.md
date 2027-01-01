@@ -10,7 +10,7 @@ for later, together with: a second window, dash as the standard browser, opening
 3. A saved program shows "0 of 0 KB" for about 10 seconds.
 4. While a program waits for your answer, it already lies in the folder under its real name.
 5. **Done in beta.3:** the engine's download box in a private window listed downloads of the normal window.
-6. After the engine's warning about a rare file, the next shortcut does nothing. That can be Ctrl+Shift+N, so look at the window before you go on.
+6. **Done in beta.4:** after the engine's warning about a rare file, the next shortcut did nothing.
 7. **Done in beta.3:** right after a sleeping tab was woken, the first press on the cross or the three dots did nothing.
 8. **Done in beta.3:** the setup says that a dash is there already, and offers to update it or to move it.
 9. After removing dash, small files of the uninstaller stay in the folder for temporary files.
@@ -38,7 +38,7 @@ for later, together with: a second window, dash as the standard browser, opening
 
 ## Memory of the engine
 
-- No version has passed the 4-hour soak yet: see [MEASURED.md](MEASURED.md). WebView2 keeps about 10 KB for every tab
+- The 4-hour soak is not passed reliably: one of six runs passed, see [MEASURED.md](MEASURED.md). WebView2 keeps about 10 KB for every tab
   that was opened and closed, in its browser and network processes. A window with WebView2 and without dash does the same. An idea to try: when only
   asleep or no tabs are left, end the engine and start it again.
 

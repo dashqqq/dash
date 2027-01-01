@@ -42,12 +42,14 @@ use windows::{
                 GetLocalTime, GetSystemTimePreciseAsFileTime, GetTickCount, GlobalMemoryStatusEx,
                 MEMORYSTATUSEX, OSVERSIONINFOW,
             },
-            Threading::{GetCurrentProcess, GetCurrentThreadId, GetProcessTimes},
+            Threading::{
+                GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId, GetProcessTimes,
+            },
         },
         UI::{
             Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
             HiDpi::{GetDpiForMonitor, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI},
-            Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO, SetFocus},
+            Input::KeyboardAndMouse::{GetActiveWindow, GetLastInputInfo, LASTINPUTINFO, SetFocus},
             Shell::{
                 FOLDERID_Downloads, FOLDERID_LocalAppData, ILCreateFromPathW, ILFree,
                 KF_FLAG_DEFAULT, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHGetKnownFolderPath,
@@ -56,14 +58,14 @@ use windows::{
             WindowsAndMessaging::{
                 DispatchMessageW, EDD_GET_DEVICE_INTERFACE_NAME, FLASHW_TIMERNOFG, FLASHW_TRAY,
                 FLASHWINFO, FlashWindowEx, GWL_EXSTYLE, GWLP_HWNDPARENT, GetClientRect,
-                GetWindowLongPtrW, GetWindowRect, HWND_NOTOPMOST, HWND_TOP, IsIconic, IsZoomed,
-                MB_ICONWARNING, MB_OK, MONITORINFOF_PRIMARY, MSG, MessageBoxW, PM_REMOVE,
-                PeekMessageW, SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SPI_GETCLIENTAREAANIMATION,
-                SPI_GETHIGHCONTRAST, SW_HIDE, SW_RESTORE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
-                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow, SetWindowLongPtrW,
-                SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage,
-                WS_EX_NOACTIVATE,
+                GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HWND_NOTOPMOST,
+                HWND_TOP, IsIconic, IsZoomed, MB_ICONWARNING, MB_OK, MONITORINFOF_PRIMARY, MSG,
+                MessageBoxW, PM_REMOVE, PeekMessageW, SM_CXPADDEDBORDER, SM_CYSIZEFRAME,
+                SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SW_HIDE, SW_RESTORE,
+                SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetForegroundWindow,
+                SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW,
+                TranslateMessage, WS_EX_NOACTIVATE,
             },
         },
     },
@@ -81,6 +83,17 @@ pub fn focus(window: HostWindow) -> Result<()> {
     }
     // SAFETY: SetFocus accepts any handle and fails cleanly if it is stale.
     unsafe { SetFocus(Some(hwnd(window))) }.map(|_| ())
+}
+
+/// Whether the user is in another window of dash, such as a private one.
+pub fn is_elsewhere_in_dash(window: HostWindow) -> bool {
+    let mut owner = 0;
+    // SAFETY: These only ask, and accept a window that is gone.
+    unsafe {
+        let active = GetActiveWindow();
+        GetWindowThreadProcessId(active, Some(&mut owner));
+        active != hwnd(window) && owner == GetCurrentProcessId()
+    }
 }
 
 /// Makes a GPUI popup belong to `owner`: above it, but not above other apps, and

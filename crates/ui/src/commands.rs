@@ -85,6 +85,11 @@ actions!(
         PreviousControl,
         RemoveSelected,
         ContextMenu,
+        /// In the gallery of themes, which has several in a row.
+        TileUp,
+        TileDown,
+        TileLeft,
+        TileRight,
     ]
 );
 
@@ -182,6 +187,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-tab", PreviousControl, browser),
         KeyBinding::new("left", SelectPrevious, Some("Strip")),
         KeyBinding::new("right", SelectNext, Some("Strip")),
+        KeyBinding::new("up", TileUp, Some("Gallery")),
+        KeyBinding::new("down", TileDown, Some("Gallery")),
+        KeyBinding::new("left", TileLeft, Some("Gallery")),
+        KeyBinding::new("right", TileRight, Some("Gallery")),
         KeyBinding::new("delete", RemoveSelected, Some("List")),
         KeyBinding::new("shift-f10", ContextMenu, browser),
         KeyBinding::new("menu", ContextMenu, browser),

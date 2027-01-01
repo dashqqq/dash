@@ -3,7 +3,7 @@
 **dash itself reports nothing about you.** It has no telemetry and no account. It makes a
 network connection of its own only to look for a new version of dash once a day, which you can
 turn off, to fetch a large file or a video that you download, when you click "Why won't it
-load?", and when you turn on ad blocking (see below). **But Microsoft WebView2, which shows the pages, does
+load?", when you turn on ad blocking, and for the window of "Agent mode" (see below). **But Microsoft WebView2, which shows the pages, does
 send data to Microsoft, including addresses of pages you open.** It starts with the first page.
 While only dash's own pages are open, such as a new tab, it does not run and sends nothing.
 
@@ -49,7 +49,8 @@ the addresses that the page itself gave to its player.
 - dash uses the proxy that is set in Windows. If a certificate is not valid, it stops.
 - Afterwards Windows' own virus protection looks at the file, and dash marks it as coming from
   the internet. Programs are always left to WebView2, so that SmartScreen can check them.
-- While you download, nobody else is told.
+- dash itself tells nobody else about a download. But SmartScreen can report it to Microsoft, as the table
+  above says, and Windows' virus protection can send files to Microsoft, as you set it in Windows Security.
 
 ### "Why won't it load?"
 
@@ -80,6 +81,14 @@ is chosen, dash downloads uBlock Origin Lite from its official page on
 GitHub (`github.com`, which passes the download on to `release-assets.githubusercontent.com`).
 GitHub sees your IP address and which file it is, as with any download. dash sends no cookies
 and nothing about you. It does this once, and does not look for newer lists.
+
+### Agent mode
+
+Off at first, and experimental. If you turn it on and open its window, a program that you connect, such as
+Claude Code, can read and use the pages in that window. Where it sends them is up to that program and its
+maker. The window has an empty profile of its own, which is deleted when it closes, and shows the program
+nothing of your tabs, history or passwords. Its connections go through dash, which looks at where they lead,
+and not into what goes over https.
 
 ## What is kept on your PC
 
@@ -127,6 +136,7 @@ history deletes that too.
 ## Private windows
 
 They use a separate profile that WebView2 keeps in memory. dash writes no history, tabs or
-downloads from them, and uses only their own cookies. Files you download stay. This does **not** hide you from sites, your
+downloads from them, and uses only their own cookies. While a download runs there, dash keeps a small note of its folder, without
+the name of the file or the site. The note goes when the download ends. Files you download stay. This does **not** hide you from sites, your
 employer, your internet provider or Microsoft's SmartScreen. Windows itself may keep traces, for example in its page
 file, in crash reports or in its list of looked-up site names.

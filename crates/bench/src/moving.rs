@@ -153,15 +153,25 @@ pub fn run(port: u16) -> Result<()> {
     test.tell("button Bring over")?;
     test.wait("moving ")?;
     test.end(&home.0)?;
+    // The settings are still open there, and the list must come without another press.
     let mut test = Test::start_with(port, &home.0, &["--browsers-from", &from])?;
+    // It often comes while dash is still starting, so it may be there already.
+    let there = test.log.0.iter().find(|it| it.starts_with("moving "));
+    let list = match there.cloned() {
+        Some(list) => list,
+        None => test.wait("moving ")?,
+    };
+    checks.push((
+        "the list is there after a restart",
+        list,
+        "moving found Chrome, Home | Chrome, Work | Firefox, default-release",
+    ));
     checks.push((
         "the tab after a restart",
         (test.tabs()? - tabs).to_string(),
         "1",
     ));
     test.run(&["settings"])?;
-    test.tell("press-on Moving in")?;
-    test.wait("moving ")?;
     test.tell("button Undo")?;
     checks.push(("undone later", test.wait("moving ")?, "moving undone true"));
     checks.push(("that tab", (test.tabs()? - tabs).to_string(), "0"));

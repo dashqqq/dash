@@ -72,5 +72,11 @@ Glass stays glass while another window is active:
 - `src/events.rs` (`WM_NCACTIVATE`), `src/window.rs`: a window with a backdrop tells Windows that
   its frame is active. Windows draws plain gray otherwise.
 
+What is under the pointer inside the window is always dash's own answer:
+
+- `src/events.rs` (`handle_hit_test_msg`): inside the window dash always answers itself what is under
+  the pointer, and Windows does not guess. **This cured nothing.** It was made for a finding
+  that was withdrawn later: the snap layouts there came from another program's window.
+
 To return to the original, delete this folder and the `[patch.crates-io]` section in
 `Cargo.toml`.

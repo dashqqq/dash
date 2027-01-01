@@ -15,7 +15,7 @@ BEGIN
       VALUE "ProductName", "dash"
       VALUE "FileVersion", DASH_VERSION
       VALUE "ProductVersion", DASH_VERSION
-      VALUE "LegalCopyright", "MIT or Apache 2.0 licence"
+      VALUE "LegalCopyright", "Copyright 2026 Akash Deep Baruah"
     END
   END
   BLOCK "VarFileInfo"

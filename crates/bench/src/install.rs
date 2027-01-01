@@ -104,6 +104,7 @@ impl Place {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::inherit());
+        crate::guard::check(&command).expect("folders of a test");
         command
     }
 
@@ -204,7 +205,7 @@ impl Setup {
     }
 
     pub fn with(command: &mut Command) -> Result<Self> {
-        let program = Running(command.spawn()?);
+        let program = Running(crate::guard::start(command)?);
         let end = Instant::now() + Duration::from_secs(20);
         while windows_of(&[program.0.id()]).is_empty() {
             ensure!(Instant::now() < end, "there is no window");
@@ -336,7 +337,7 @@ impl Drop for Started {
 /// The installed dash as from the Start menu, without any option.
 fn open(place: &Place, words: &[&str]) -> Result<(Running, Hand)> {
     let mut command = place.command(&place.programs().join("dash.exe"));
-    let mut dash = Running(command.args(words).spawn()?);
+    let mut dash = Running(crate::guard::start(command.args(words))?);
     let end = Instant::now() + Duration::from_secs(20);
     while windows_of(&[dash.0.id()]).is_empty() {
         ensure!(Instant::now() < end, "dash has no window");
@@ -424,7 +425,7 @@ fn steps(place: &Place, old: &Path, new: &Path, version: &str, port: u16) -> Res
         is(words.contains(version)),
         "true",
     ));
-    let second = place.command(new).spawn().map(Running)?;
+    let second = crate::guard::start(&mut place.command(new)).map(Running)?;
     second.end()?;
     checks.push((
         "a second setup gives way",

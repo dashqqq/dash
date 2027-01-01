@@ -44,6 +44,8 @@ pub(super) struct PopupWindow {
     pub(super) just_closed: Option<Anchor>,
     /// The page had the keyboard when it opened, and gets it back.
     pub(super) page_waits: bool,
+    /// While a row that was clicked is carried out. The window itself does not see that click.
+    pub(super) clicked: bool,
     /// What had the keyboard in dash then, such as the button that opened it.
     from: Option<FocusHandle>,
     /// A mouse button is down in dash's own area.

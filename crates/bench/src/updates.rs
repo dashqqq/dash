@@ -596,6 +596,12 @@ fn portable(port: u16) -> Result<Checks> {
         test.log.quiet(&test.dash, 200);
         page = test.is("at ")?;
     }
+    if page.ends_with("/article") {
+        test.tell("describe")?;
+        println!("    dash {}", test.log.wait(&test.dash, "is ")?);
+        println!("    updates {}", says(&mut test)?);
+        println!("    asked for the page: {}", home.fake.asked("/page"));
+    }
     let page = page.replace(&home.fake.port.to_string(), "PORT");
     checks.push(("its page", page, "at http://127.0.0.1:PORT/page"));
     test.log.quiet(&test.dash, 2500);
@@ -711,8 +717,8 @@ fn news(port: u16) -> Result<Checks> {
 
     // A film or a game comes first. Then the PC goes off before anything was shown.
     let home = Home::new(port, true)?;
-    home.set("ran-version", Some("0.1.0-beta.2"))?;
-    home.set("news-shown", None)?;
+    home.set("ran-version", Some("0.1.0-beta.3"))?;
+    home.set("news-shown", Some("0.1.0-beta.3"))?;
     let mut test = home.start(port, &["article"])?;
     test.run(&["fullscreen"])?;
     test.log.quiet(&test.dash, 9000);
@@ -739,14 +745,16 @@ fn news(port: u16) -> Result<Checks> {
     let bar = says(&mut test)?;
     checks.push(("no second notice", yes(bar.contains("bar nothing")), "yes"));
     for (name, picture) in [
-        ("row:Try a sample", "news-sample"),
+        ("row:What came before", "news-before"),
+        ("row:Try steps with a sample", "news-sample"),
         ("row:Next step", ""),
         ("row:Next step", ""),
         ("row:Next step", "news-sample-end"),
         ("row:Back", ""),
         ("row:All changes", "news-all"),
         ("row:Back", ""),
-        ("row:Set up shortcuts", "news-shortcuts"),
+        ("row:What came before", ""),
+        ("row:Set up video shortcuts", "news-shortcuts"),
     ] {
         hand.press(name)?;
         test.log.quiet(&test.dash, 600);
@@ -770,6 +778,23 @@ fn news(port: u16) -> Result<Checks> {
     checks.push(("from the menu", yes(waits_for(&mut test, true)?), "yes"));
     hand.press("row:Done")?;
     checks.push(("and closed", yes(waits_for(&mut test, false)?), "yes"));
+    // Both buttons lead to where they say.
+    for (row, what, there) in [
+        (
+            "row:Choose how lively",
+            "leads to the companion",
+            "How lively it is: Quiet",
+        ),
+        ("row:Look at the themes", "leads to the themes", "Lagoon. "),
+    ] {
+        hand.press("button:Menu")?;
+        test.log.quiet(&test.dash, 600);
+        hand.press("row:What's new")?;
+        test.log.quiet(&test.dash, 600);
+        hand.press(row)?;
+        test.log.quiet(&test.dash, 900);
+        checks.push((what, yes(hand.look(there)?.is_some()), "yes"));
+    }
     test.end(&home.all.0)?;
 
     // An older one that came back has no news, and neither has the same one after it.
@@ -801,7 +826,7 @@ fn news(port: u16) -> Result<Checks> {
         "yes",
     ));
     let hand = Hand::new(test.dash.running.id())?;
-    let plain = hand.look("Carry a guide")?.is_some();
+    let plain = hand.look("Your companion is off")?.is_some();
     checks.push(("without a companion", yes(plain), "yes"));
     save_picture(&hand, "news-alone")?;
     test.end(&home.all.0)?;

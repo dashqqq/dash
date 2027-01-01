@@ -343,12 +343,13 @@ fn lines(output: impl Read + Send + 'static) -> Receiver<String> {
 impl Bridge {
     fn start(home: &Profile) -> Result<Self> {
         let program = std::env::current_exe()?.with_file_name("dash.exe");
-        let mut child = Command::new(program)
-            .args(["--agent-bridge", "--profile"])
-            .arg(&home.0)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
+        let mut child = crate::guard::start(
+            Command::new(program)
+                .args(["--agent-bridge", "--profile"])
+                .arg(&home.0)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped()),
+        )?;
         let input = child.stdin.take().context("no input")?;
         let said = lines(child.stdout.take().context("no output")?);
         let (sender, answers) = mpsc::channel();
@@ -423,16 +424,17 @@ impl Agent {
         crate::for_tests(&home.0)?;
         let program = std::env::current_exe()?.with_file_name("dash.exe");
         let place = std::env::var("DASH_TEST_PLACE").ok();
-        let mut window = Command::new(program)
-            .args(["--agent", "--control", "--profile"])
-            .arg(&home.0)
-            .arg("--downloads")
-            .arg(&downloads)
-            .args(place.iter().flat_map(|place| ["--at", place]))
-            .args(more)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
+        let mut window = crate::guard::start(
+            Command::new(program)
+                .args(["--agent", "--control", "--profile"])
+                .arg(&home.0)
+                .arg("--downloads")
+                .arg(&downloads)
+                .args(place.iter().flat_map(|place| ["--at", place]))
+                .args(more)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped()),
+        )?;
         let input = window.stdin.take().context("no input")?;
         let said = lines(window.stdout.take().context("no output")?);
         let mut it = Self {

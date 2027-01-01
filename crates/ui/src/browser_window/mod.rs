@@ -476,7 +476,11 @@ impl BrowserWindow {
             cx.subscribe_in(
                 &popup_list,
                 window,
-                |this, _, chosen: &Chosen, window, cx| this.choose(chosen.0.clone(), window, cx),
+                |this, _, chosen: &Chosen, window, cx| {
+                    this.popup.clicked = true;
+                    this.choose(chosen.0.clone(), window, cx);
+                    this.popup.clicked = false;
+                },
             ),
             cx.observe_window_bounds(window, |this, window, cx| this.place_page(window, cx)),
             cx.observe_window_appearance(window, |this, window, cx| {
@@ -697,6 +701,11 @@ impl BrowserWindow {
         this.open_first_tabs(session, urls, window, cx);
         this.know_screens();
         this.name_engine(cx);
+        // Settings may be the first page, in the section that was open last time.
+        this.show_companion_name(window, cx);
+        if this.screen() == Some(Screen::Settings) {
+            this.show_section(this.choices.section, window, cx);
+        }
         if this.screen().is_some() {
             this.refresh_screen(cx);
         }
@@ -1122,7 +1131,8 @@ impl BrowserWindow {
                     && let Some(find) = &mut self.find
                 {
                     *find = FindResult { active, count };
-                    // The engine begins behind what is selected, and that is the one meant.
+                    // The engine begins behind what is selected if that is exactly what it looks
+                    // for, and that is the one meant.
                     if active > 0 && std::mem::take(&mut self.find_selected) && count > 1 {
                         self.command_active(ViewCommand::FindStep { forward: false });
                     }
@@ -1140,6 +1150,12 @@ impl BrowserWindow {
                     self.show_active_url(window, cx);
                 }
             }
+            // Its list stays, but the next shortcut would be lost in it. After Ctrl+Shift+N the
+            // user would go on in a normal window and believe that it is a private one.
+            EngineEvent::WarningCame(id) if self.tabs.active().id == TabId(id.0) => {
+                self.take_keyboard_back(window, cx);
+            }
+            EngineEvent::WarningCame(_) => {}
             EngineEvent::FocusLeft { forward, .. } => self.focus_left_page(forward, window, cx),
             EngineEvent::MenuChosen(id, choice) => {
                 self.page_menu_chosen(TabId(id.0), choice, window, cx);
@@ -2110,6 +2126,8 @@ impl BrowserWindow {
             self.note_draft(cx);
             self.focus_page(window, cx);
         } else if self.cancel_screen(window, cx) {
+        } else if self.choices.before.is_some() {
+            self.end_trying(false, window, cx);
         } else if self.active_live().is_some_and(|live| live.loading) {
             self.command_active(ViewCommand::Stop);
         }
@@ -2151,15 +2169,16 @@ impl BrowserWindow {
         if asked != tab || self.tabs.active().id != tab || self.find.is_none() || !untouched {
             return;
         }
-        let is_selected = words.is_some();
+        // Windows selects the space after a word, too. Then the engine finds the word itself first.
+        let is_exact = words.as_ref().is_some_and(|it| it.trim() == it);
         if let Some(words) = words {
             self.find_input.update(cx, |input, cx| {
-                input.set_text(&words, window, cx);
+                input.set_text(words.trim(), window, cx);
                 input.select_everything(window, cx);
             });
         }
         self.find_edited(cx);
-        self.find_selected = is_selected;
+        self.find_selected = is_exact;
     }
 
     fn find_edited(&mut self, cx: &mut Context<Self>) {
@@ -2214,7 +2233,10 @@ impl BrowserWindow {
     // Notices
 
     fn has_notice(&self) -> bool {
-        self.notice.is_some() || self.device_question().is_some() || self.leaving_text().is_some()
+        self.notice.is_some()
+            || self.choices.before.is_some()
+            || self.device_question().is_some()
+            || self.leaving_text().is_some()
     }
 
     /// Whether the selected page waits for the camera or microphone.

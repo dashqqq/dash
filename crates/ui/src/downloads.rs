@@ -2,7 +2,7 @@
 
 use std::{path::Path, time::Duration};
 
-use storage::{Fetch, Found, Seen};
+use storage::{Ended, Fetch, Found, Seen};
 
 use crate::checksum::{Check, Outcome};
 
@@ -137,6 +137,14 @@ pub struct Look {
     pub before: Option<Seen>,
 }
 
+/// What may be left of a download that will not go on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    pub id: i64,
+    pub path: String,
+    pub ended: Ended,
+}
+
 pub type Commands = Vec<(DownloadId, DownloadCommand)>;
 
 pub struct Downloads {
@@ -148,6 +156,8 @@ pub struct Downloads {
     next_helper: u64,
     /// Hidden pages that should open now, and where.
     opens: Vec<(ViewId, String)>,
+    /// To be given another name.
+    pieces: Vec<Piece>,
     now: Duration,
 }
 
@@ -190,6 +200,7 @@ impl Downloads {
             held: false,
             next_helper: first_helper,
             opens: Vec::new(),
+            pieces: Vec::new(),
             now: Duration::ZERO,
         }
     }
@@ -474,6 +485,7 @@ impl Downloads {
             } if before == Phase::Running && item.tries < TRIES => {
                 item.engine = None;
                 item.tries += 1;
+                self.pieces.extend(item.piece(true));
                 item.again = Some(now);
                 before
             }
@@ -640,13 +652,19 @@ impl Downloads {
         true
     }
 
-    /// What to look at after a download that will not go on: its file, when it began, how large
-    /// it would be, and what dash saw of it.
-    pub fn leaves(&self, id: i64) -> Option<(String, i64, i64, Option<storage::Seen>)> {
+    /// What to look at after a download that will not go on.
+    pub fn leaves(&self, id: i64) -> Option<Piece> {
         let item = self.get(id)?;
-        let over = matches!(item.phase, Phase::Failed(_)) && !item.can_resume;
-        let total = item.total.filter(|_| over && item.fast.is_none())?;
-        Some((item.path.clone(), item.added, total, item.seen))
+        let Phase::Failed(why) = item.phase else {
+            return None;
+        };
+        let piece = item.piece(why == DownloadFailure::File);
+        piece.filter(|_| !item.can_resume && item.fast.is_none())
+    }
+
+    /// What a download has left whose end is missing, before it begins again in the same row.
+    pub fn take_pieces(&mut self) -> Vec<Piece> {
+        std::mem::take(&mut self.pieces)
     }
 
     /// The part has a name of its own now, so that nobody takes it for the whole file.
@@ -893,6 +911,21 @@ impl Item {
 
     fn command(&self, command: DownloadCommand) -> Option<(DownloadId, DownloadCommand)> {
         self.engine.map(|engine| (engine, command))
+    }
+
+    /// Nothing if the server did not say how large it is: then nobody knows whether it is whole.
+    fn piece(&self, is_marked: bool) -> Option<Piece> {
+        Some(Piece {
+            id: self.id,
+            path: self.path.clone(),
+            ended: Ended {
+                began: self.added,
+                received: self.received,
+                total: self.total?,
+                is_marked,
+                seen: self.seen,
+            },
+        })
     }
 
     fn progress(&mut self, received: i64, total: Option<i64>, now: Duration) {
@@ -1639,6 +1672,53 @@ mod tests {
         assert!(!downloads.looked(id, &look.path, Some(seen)), "nothing new");
         downloads.changed(DownloadId(1), DownloadState::Done, 9, Some(9), secs(2));
         assert!(downloads.looks(true, false).is_empty());
+    }
+
+    /// It begins again in the same row, but its piece is still in the folder.
+    #[test]
+    fn a_piece_is_known_before_it_begins_again() {
+        let mut downloads = Downloads::new(Vec::new(), None, 0);
+        start(&mut downloads, 1);
+        let ended = |why| DownloadState::Failed {
+            why,
+            can_resume: false,
+        };
+        let path = downloads.get(1).unwrap().path.clone();
+        downloads.changed(
+            DownloadId(1),
+            ended(DownloadFailure::File),
+            4,
+            Some(9),
+            secs(1),
+        );
+        assert_eq!(phases(&downloads), "running");
+        assert_eq!(downloads.leaves(1), None);
+        let [piece] = downloads.take_pieces().try_into().unwrap();
+        assert_eq!((piece.id, piece.path), (1, path));
+        assert_eq!((piece.ended.received, piece.ended.total), (4, 9));
+        assert!(piece.ended.is_marked);
+        assert!(downloads.take_pieces().is_empty());
+        // One that is over is looked at by itself.
+        start(&mut downloads, 2);
+        downloads.changed(
+            DownloadId(2),
+            ended(DownloadFailure::Network),
+            4,
+            Some(9),
+            secs(1),
+        );
+        assert!(downloads.take_pieces().is_empty());
+        assert!(!downloads.leaves(2).unwrap().ended.is_marked);
+        // Nobody knows how large it should be.
+        start(&mut downloads, 3);
+        downloads.changed(
+            DownloadId(3),
+            ended(DownloadFailure::Network),
+            4,
+            None,
+            secs(1),
+        );
+        assert_eq!(downloads.leaves(3), None);
     }
 
     #[test]

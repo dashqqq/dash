@@ -12,6 +12,8 @@
 //!   seconds that dash looks every time.
 //! - It is smaller than the server said, does not have the mark that a complete download
 //!   gets, and nobody has it open.
+//!
+//! Right after a failure (`settle_failed`) dash can also know the file by when it was made.
 
 use std::{
     ffi::c_void,
@@ -112,15 +114,57 @@ pub fn settle(path: &str, seen: Option<Seen>) -> Found {
     name_as_part(path, |file| seen.is_some_and(|seen| is_part(file, seen)))
 }
 
-/// Call right after a download has failed. The engine chose a name that was free, so what is
-/// there now is its part if the file was made after the download began, in seconds since 1970.
-pub fn settle_failed(path: &str, began: i64, total: i64, seen: Option<Seen>) -> Found {
-    let made_since = |file: &File| {
+/// A download that has just failed, and whose file may still be there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ended {
+    /// In seconds since 1970.
+    pub began: i64,
+    pub received: i64,
+    pub total: i64,
+    /// The engine may have called it complete, so its file may have the mark of one. Then the size
+    /// must be right to the byte instead.
+    pub is_marked: bool,
+    pub seen: Option<Seen>,
+}
+
+/// The number of the file that was there at the first look.
+#[derive(Debug, Default)]
+pub struct First(Option<(u64, u128)>);
+
+impl First {
+    /// It is the part, but could not be renamed, as when a virus scanner still has it open.
+    pub fn is_known(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
+/// Call right after a download has failed, and again with the same `first` while the answer is
+/// `Unsure`. The engine chose a name that was free, so what is there at the first look is its part
+/// if the file was made after the download began. Later only that very file counts.
+pub fn settle_failed(path: &str, ended: &Ended, first: &mut First) -> Found {
+    let mark = format!("{path}:Zone.Identifier");
+    let is_right = |file: &File| {
         let made = info::<FILE_BASIC_INFO>(file, FileBasicInfo).map(|it| it.CreationTime);
-        made.is_some_and(|made| made / SECOND - TO_1970 >= began)
+        let made_since = made.is_some_and(|made| made / SECOND - TO_1970 >= ended.began);
+        let size = info::<FILE_STANDARD_INFO>(file, FileStandardInfo).map(|it| it.EndOfFile);
+        let looks_right = match ended.is_marked {
+            true => size == Some(ended.received),
+            false => !Path::new(&mark).exists(),
+        };
+        // If dash saw the engine write a file, it must be that one.
+        let is_seen = |seen: Seen| number(file) == Some((seen.volume, seen.file));
+        let is_its_own = ended.seen.is_none_or(is_seen);
+        let is_certain = made_since || ended.seen.is_some_and(|seen| is_part(file, seen));
+        is_usual(file, ended.total) && looks_right && is_its_own && is_certain
     };
-    name_as_part(path, |file| {
-        seen.is_some_and(|seen| is_part(file, seen)) || (is_usual(file, total) && made_since(file))
+    if first.0.is_none() {
+        let file = open(Path::new(path), FILE_READ_ATTRIBUTES.0, ANYONE).ok();
+        first.0 = file.filter(|file| is_right(file)).as_ref().and_then(number);
+    }
+    let known = first.0;
+    name_if(path, |file| {
+        // Where files have no numbers, the first look is the only one.
+        is_right(file) && known.is_none_or(|known| number(file) == Some(known))
     })
 }
 
@@ -163,6 +207,12 @@ pub(crate) fn drop_part(path: &Path, seen: Seen) -> bool {
 }
 
 fn name_as_part(path: &str, sure: impl Fn(&File) -> bool) -> Found {
+    let mark = format!("{path}:Zone.Identifier");
+    name_if(path, |file| !Path::new(&mark).exists() && sure(file))
+}
+
+/// Gives the file a name that nobody takes for the whole one, if it is surely the right one.
+fn name_if(path: &str, sure: impl Fn(&File) -> bool) -> Found {
     let place = Path::new(path);
     // First without getting in the way of anyone.
     let file = match open(place, FILE_READ_ATTRIBUTES.0, ANYONE) {
@@ -176,8 +226,7 @@ fn name_as_part(path: &str, sure: impl Fn(&File) -> bool) -> Found {
             };
         }
     };
-    let mark = Path::new(&format!("{path}:Zone.Identifier")).exists();
-    if mark || !sure(&file) {
+    if !sure(&file) {
         return Found::Unsure;
     }
     drop(file);
@@ -411,18 +460,123 @@ mod tests {
         );
     }
 
+    /// A download that began a minute ago and got four bytes.
+    fn ended() -> Ended {
+        Ended {
+            began: crate::now() - 60,
+            received: 4,
+            total: TOTAL,
+            is_marked: false,
+            seen: None,
+        }
+    }
+
+    fn at_once(path: &str, ended: &Ended) -> Found {
+        settle_failed(path, ended, &mut First::default())
+    }
+
+    fn mark(path: &str) {
+        fs::write(format!("{path}:Zone.Identifier"), "[ZoneTransfer]").unwrap();
+    }
+
     #[test]
     fn a_part_of_this_session_is_known_by_when_it_was_made() {
         let folder = Folder::new("failed");
         let (path, _) = part(&folder);
-        let now = crate::now();
         // Made before the download, or as large as the whole.
-        assert_eq!(settle_failed(&path, now + 60, 99, None), Found::Unsure);
-        assert_eq!(settle_failed(&path, now - 60, 4, None), Found::Unsure);
+        let began = crate::now() + 60;
+        assert_eq!(at_once(&path, &Ended { began, ..ended() }), Found::Unsure);
+        let whole = Ended {
+            total: 4,
+            ..ended()
+        };
+        assert_eq!(at_once(&path, &whole), Found::Unsure);
+        let name = format!("{path}.unfinished");
+        assert_eq!(at_once(&path, &ended()), Found::Renamed(name));
+    }
+
+    /// A virus scanner has it for a while, and somebody else may be quicker.
+    #[test]
+    fn a_part_that_is_in_use_waits_and_nothing_else_takes_its_place() {
+        let folder = Folder::new("busy");
+        let (path, _) = part(&folder);
+        let ended = ended();
+        let mut first = First::default();
+        let reader = OpenOptions::new().read(true).share_mode(ANYONE).open(&path);
+        assert_eq!(settle_failed(&path, &ended, &mut first), Found::Unsure);
+        assert!(first.is_known());
+        // The user moves it away and puts another file there, just like it.
+        let kept = folder.0.join("kept.zip");
+        fs::rename(&path, &kept).unwrap();
+        fs::write(&path, "mine").unwrap();
+        drop(reader.unwrap());
+        assert_eq!(settle_failed(&path, &ended, &mut first), Found::Unsure);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
+        // Without that it gets its name as soon as it is free.
+        fs::remove_file(&path).unwrap();
+        fs::rename(&kept, &path).unwrap();
         let name = format!("{path}.unfinished");
         assert_eq!(
-            settle_failed(&path, now - 60, 99, None),
+            settle_failed(&path, &ended, &mut first),
             Found::Renamed(name)
+        );
+        assert_eq!(settle_failed(&path, &ended, &mut first), Found::Nothing);
+        // What was never right is not waited for.
+        fs::write(&path, "larger than what came, and more than all of it").unwrap();
+        let small = Ended { total: 9, ..ended };
+        let mut first = First::default();
+        assert_eq!(settle_failed(&path, &small, &mut first), Found::Unsure);
+        assert!(!first.is_known());
+    }
+
+    #[test]
+    fn a_piece_that_the_engine_calls_complete_gets_another_name() {
+        let folder = Folder::new("short");
+        let (path, seen) = part(&folder);
+        mark(&path);
+        // Usually the mark says that it is whole.
+        assert_eq!(at_once(&path, &ended()), Found::Unsure);
+        let ended = Ended {
+            is_marked: true,
+            ..ended()
+        };
+        // Another size than what came, or all of it.
+        let more = Ended {
+            received: 5,
+            ..ended.clone()
+        };
+        assert_eq!(at_once(&path, &more), Found::Unsure);
+        let whole = Ended {
+            total: 4,
+            ..ended.clone()
+        };
+        assert_eq!(at_once(&path, &whole), Found::Unsure);
+        // dash saw the engine write another file than this one.
+        let other = Seen {
+            file: seen.file ^ 1,
+            ..seen
+        };
+        let other = Ended {
+            seen: Some(other),
+            ..ended.clone()
+        };
+        assert_eq!(at_once(&path, &other), Found::Unsure);
+        // One that was there before.
+        let old = Ended {
+            began: crate::now() + 60,
+            ..ended.clone()
+        };
+        assert_eq!(at_once(&path, &old), Found::Unsure);
+        fs::write(format!("{path}.unfinished"), "someone's").unwrap();
+        let name = format!("{path} (2).unfinished");
+        assert_eq!(at_once(&path, &ended), Found::Renamed(name));
+        let expected = [
+            ("photos.zip (2).unfinished", "half"),
+            ("photos.zip.unfinished", "someone's"),
+        ];
+        assert_eq!(
+            all(&folder),
+            expected.map(|(name, text)| (name.into(), text.into()))
         );
     }
 

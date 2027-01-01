@@ -5,6 +5,7 @@
 # It counts its checks. One that could not run is a failure, not a pass.
 param([string]$Out = 'target\package', [string]$Dash = '', [switch]$ForTests)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'guard.ps1')
 $Dash0 = $Dash
 $package = Join-Path (Split-Path $PSScriptRoot) $Out
 $work = Join-Path ([IO.Path]::GetTempPath()) "dash-package-$PID"
@@ -191,6 +192,7 @@ try {
     $info.UseShellExecute = $false
     $info.RedirectStandardInput = $true
     $info.RedirectStandardOutput = $true
+    Assert-TestProfile "$work\profile"
     $process = [Diagnostics.Process]::Start($info)
     $seen = $process.StandardOutput.ReadLineAsync()
     Test-That 'dash.exe starts normally beside them' ($seen.Wait(20000) -and $seen.Result)
@@ -215,7 +217,7 @@ try {
     Copy-Item (Get-Item (Join-Path $package '*-setup.exe')).FullName $setup
     $kept = $env:LOCALAPPDATA, $env:APPDATA, $env:USERPROFILE
     $env:LOCALAPPDATA = "$home2\Local"; $env:APPDATA = "$home2\Roaming"; $env:USERPROFILE = $home2
-    try { $process = Get-Process -Id ([Dash.Hidden]::Start($setup, $folder)) -ErrorAction SilentlyContinue }
+    try { Assert-TestProfile -Local $env:LOCALAPPDATA; $process = Get-Process -Id ([Dash.Hidden]::Start($setup, $folder)) -ErrorAction SilentlyContinue }
     finally { $env:LOCALAPPDATA, $env:APPDATA, $env:USERPROFILE = $kept }
     if ($process) { [void]$process.Handle }
     Start-Sleep 4

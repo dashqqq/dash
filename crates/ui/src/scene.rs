@@ -2,14 +2,30 @@
 //! the window is, and nothing in it moves. All colors come from the theme, and all of
 //! them leave text readable.
 
-use std::f32::consts::TAU;
+mod after_hours;
+mod berry;
+mod frost;
+mod gothic;
+mod lagoon;
+mod library;
+mod meadow;
+mod neon;
+mod orbit;
+mod pieces;
+mod sakura;
+
+use std::{cell::RefCell, f32::consts::TAU, rc::Rc, sync::Arc};
 
 use gpui::{
-    App, Bounds, PathBuilder, Pixels, Point, Rgba, Window, canvas, fill, point, prelude::*, px,
-    size,
+    App, Bounds, Corners, PathBuilder, Pixels, Point, RenderImage, Rgba, Window, canvas, fill,
+    point, prelude::*, px, size,
 };
 
-use crate::theme::{Look, Theme, mix};
+use crate::{
+    companion::{Kind, portrait},
+    theme::{Look, Theme, mix},
+};
+use pieces::{Drawn, Place, Shape, Sheet};
 
 /// How far apart the points of a line of hills are.
 const STEP: f32 = 12.;
@@ -74,7 +90,8 @@ fn colors(look: Look, theme: &Theme) -> Colors {
             light: mix(page, hue(0xffffff), 0.75),
             shade: page,
         },
-        // The desktop itself is the picture.
+        // They bring their own.
+        (Look::Gothic | Look::Berry | Look::AfterHours | Look::Sakura | Look::Meadow | Look::Frost | Look::Orbit | Look::Lagoon | Look::Library | Look::Neon, _) | // The desktop itself is the picture.
         (Look::Glass, _) => Colors {
             layers: Vec::new(),
             light: page,
@@ -93,11 +110,16 @@ fn chance(seed: u32) -> f32 {
 
 /// The page area. It has round corners, which a scene must not leave.
 struct Area {
+    /// Smaller than 1 in a small picture of the page. Only what is painted is smaller; every
+    /// place in it is that of the page.
+    zoom: f32,
     left: f32,
     top: f32,
     width: f32,
     height: f32,
     round: f32,
+    /// How large the companion's pixels are here.
+    dot: f32,
     /// The title, the search box and the sites. Nothing that stands out may be there.
     group: Rect,
 }
@@ -145,11 +167,13 @@ impl Area {
             bottom: f32::from(group.bottom()) + Self::BESIDE,
         };
         Self {
+            zoom: 1.,
             left: bounds.left().into(),
             top: bounds.top().into(),
             width: bounds.size.width.into(),
             height: bounds.size.height.into(),
             round: round.into(),
+            dot: 5.,
             group,
         }
     }
@@ -158,8 +182,29 @@ impl Area {
         !place.meets(&self.group)
     }
 
+    fn sheet(&self, scale: f32) -> Sheet {
+        let Rect {
+            left,
+            top,
+            right,
+            bottom,
+        } = self.group;
+        Sheet {
+            dot: (self.dot * scale).round().max(1.) / scale,
+            width: self.width,
+            height: self.height,
+            round: self.round,
+            group: Place {
+                left,
+                top,
+                right,
+                bottom,
+            },
+        }
+    }
+
     fn at(&self, x: f32, y: f32) -> Point<Pixels> {
-        point(px(self.left + x), px(self.top + y))
+        point(px(self.left + x * self.zoom), px(self.top + y * self.zoom))
     }
 
     /// How far the corner pushes in here, from the top and from the bottom.
@@ -190,6 +235,7 @@ impl Area {
     }
 
     fn block(&self, x: f32, y: f32, width: f32, height: f32, color: Rgba, window: &mut Window) {
+        let (width, height) = (width * self.zoom, height * self.zoom);
         let place = Bounds::new(self.at(x, y), size(px(width), px(height)));
         window.paint_quad(fill(place, color));
     }
@@ -248,10 +294,14 @@ pub fn paint_frame(chrome: Rgba, page: Bounds<Pixels>, round: Pixels, window: &m
             window.paint_quad(fill(Bounds::from_corners(from, to), chrome));
         }
     }
-    if round <= px(0.) {
+    corners(&Area::new(page, round, Bounds::default()), chrome, window);
+}
+
+/// What is around the page, in its round corners.
+fn corners(area: &Area, chrome: Rgba, window: &mut Window) {
+    if area.round <= 0. {
         return;
     }
-    let area = Area::new(page, round, Bounds::default());
     let steps = || (0..=8).map(|step| area.round * step as f32 / 8.);
     for right in [false, true] {
         for low in [false, true] {
@@ -268,26 +318,357 @@ pub fn paint_frame(chrome: Rgba, page: Bounds<Pixels>, round: Pixels, window: &m
     }
 }
 
-/// `group` is what the page shows in front of it, inside the page area.
+/// As 0xRRGGBB.
+fn number(color: Rgba) -> u32 {
+    u32::from(color) >> 8
+}
+
+/// The themes that are made of many small pieces.
+fn drawn(look: Look, theme: &Theme, sheet: &Sheet, who: Option<(Kind, usize)>) -> Drawn {
+    let (page, dark) = (number(theme.page), theme.is_dark());
+    match look {
+        Look::Gothic => gothic::shapes(sheet, page, dark),
+        Look::AfterHours => after_hours::shapes(sheet, page, dark),
+        Look::Neon => neon::shapes(sheet, page, dark),
+        Look::Library => library::shapes(sheet, page, dark),
+        Look::Lagoon => lagoon::shapes(sheet, page, dark),
+        Look::Orbit => orbit::shapes(sheet, page, dark),
+        Look::Frost => frost::shapes(sheet, page, dark),
+        Look::Meadow => meadow::shapes(sheet, page, dark),
+        Look::Sakura => sakura::shapes(sheet, page, dark),
+        Look::Berry => {
+            let who = who.map(|(kind, coat)| portrait(kind, coat, None).0);
+            berry::shapes(sheet, page, dark, who.as_deref())
+        }
+        _ => Drawn::default(),
+    }
+}
+
+/// What stands around the companion's ledge in the sidebar, if the theme has something there.
+/// The size is in pixels of the picture.
+fn drawn_side(look: Look, theme: &Theme, wide: i32, high: i32, dot: f32) -> Vec<Shape> {
+    let (chrome, dark) = (number(theme.chrome), theme.is_dark());
+    match look {
+        Look::Gothic => gothic::side(wide, high, chrome, dark, dot),
+        Look::AfterHours => after_hours::side(wide, high, chrome, dark, dot),
+        Look::Neon => neon::side(wide, high, chrome, dark, dot),
+        Look::Library => library::side(wide, high, chrome, dark, dot),
+        Look::Lagoon => lagoon::side(wide, high, chrome, dark, dot),
+        Look::Orbit => orbit::side(wide, high, chrome, dark, dot),
+        Look::Frost => frost::side(wide, high, chrome, dark, dot),
+        Look::Meadow => meadow::side(wide, high, chrome, dark, dot),
+        Look::Sakura => sakura::side(wide, high, chrome, dark, dot),
+        Look::Berry => berry::side(wide, high, chrome, dark, dot),
+        _ => Vec::new(),
+    }
+}
+
+/// Everything that a picture of pieces depends on.
+#[derive(Clone, Copy, PartialEq)]
+struct Wanted {
+    look: Look,
+    theme: *const Theme,
+    who: Option<(Kind, usize)>,
+    scale: f32,
+    dot: f32,
+    size: (f32, f32, f32),
+    group: Rect,
+    /// In the sidebar, and not on the page.
+    is_side: bool,
+}
+
+thread_local! {
+    /// The companion moves in front of it, and the window is drawn again each time. The pieces
+    /// stay the same until the window has another size.
+    static LAST: RefCell<Vec<(Wanted, Rc<Drawn>)>> = const { RefCell::new(Vec::new()) };
+}
+
+fn pieces_of(
+    look: Look,
+    theme: &'static Theme,
+    who: Option<(Kind, usize)>,
+    area: &Area,
+    scale: f32,
+    is_side: bool,
+) -> Rc<Drawn> {
+    let wanted = Wanted {
+        look,
+        theme,
+        who,
+        scale,
+        dot: area.dot,
+        size: (area.width, area.height, area.round),
+        group: area.group,
+        is_side,
+    };
+    LAST.with_borrow_mut(|last| {
+        // What was used last is at the end.
+        if let Some(at) = last.iter().position(|(it, _)| *it == wanted) {
+            let found = last.remove(at);
+            let drawn = found.1.clone();
+            last.push(found);
+            return drawn;
+        }
+        // The page of a new tab and the sidebar, in two windows.
+        const MOST: usize = 4;
+        if last.len() >= MOST {
+            last.remove(0);
+        }
+        let new = if is_side {
+            let dot = area.sheet(scale).dot;
+            let cells = [area.width, area.height].map(|it| (it / dot) as i32);
+            Drawn {
+                back: drawn_side(look, theme, cells[0], cells[1], dot),
+                front: Vec::new(),
+            }
+        } else {
+            drawn(look, theme, &area.sheet(scale), who)
+        };
+        let new = Rc::new(new);
+        last.push((wanted, new.clone()));
+        new
+    })
+}
+
+/// How many small pictures are kept: those of all themes made of pieces, and two more.
+const SMALL_ONES: usize = 12;
+
+type SmallOnes = Vec<(Wanted, Arc<RenderImage>)>;
+
+thread_local! {
+    static SMALL: RefCell<SmallOnes> = const { RefCell::new(Vec::new()) };
+}
+
+/// The small picture of a theme, drawn once. The window is drawn again for every step of the
+/// wheel, and thousands of pieces each time would be too slow for a fast screen.
+fn small_picture(
+    look: Look,
+    theme: &'static Theme,
+    who: Option<(Kind, usize)>,
+    area: &Area,
+    scale: f32,
+    pixels: (u32, u32),
+) -> Option<Arc<RenderImage>> {
+    let wanted = Wanted {
+        look,
+        theme,
+        // Only this theme shows the companion.
+        who: who.filter(|_| look == Look::Berry),
+        scale,
+        dot: area.zoom,
+        size: (pixels.0 as f32, pixels.1 as f32, 0.),
+        group: area.group,
+        is_side: false,
+    };
+    SMALL.with_borrow_mut(|kept| {
+        // What was used last is at the end.
+        if let Some(at) = kept.iter().position(|(it, _)| *it == wanted) {
+            let found = kept.remove(at);
+            let picture = found.1.clone();
+            kept.push(found);
+            return Some(picture);
+        }
+        let drawn = drawn(look, theme, &area.sheet(scale), who);
+        let bytes = pixels_of(area, &drawn, scale, number(theme.page), pixels);
+        let buffer = image::RgbaImage::from_raw(pixels.0, pixels.1, bytes)?;
+        let new = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
+        // The window forgets the pictures that it does not show by itself.
+        if kept.len() >= SMALL_ONES {
+            kept.remove(0);
+        }
+        kept.push((wanted, new.clone()));
+        Some(new)
+    })
+}
+
+/// The pieces on a page of this color, as blue, green, red and full, from the upper left corner of
+/// the area.
+fn pixels_of(
+    area: &Area,
+    drawn: &Drawn,
+    scale: f32,
+    page: u32,
+    (wide, high): (u32, u32),
+) -> Vec<u8> {
+    let bytes = |color: u32| [color as u8, (color >> 8) as u8, (color >> 16) as u8];
+    let [blue, green, red] = bytes(page);
+    let mut pixels = [blue, green, red, 0xff].repeat((wide * high) as usize);
+    let whole = |at: f32, most: u32| (at * area.zoom * scale).round().clamp(0., most as f32) as u32;
+    for Shape { place, color, part } in drawn.back.iter().chain(&drawn.front) {
+        let (left, right) = (whole(place.left, wide), whole(place.right, wide));
+        let (top, bottom) = (whole(place.top, high), whole(place.bottom, high));
+        if left >= right {
+            continue;
+        }
+        let color = bytes(*color);
+        for row in top..bottom {
+            let at = |x: u32| ((row * wide + x) * 4) as usize;
+            for pixel in pixels[at(left)..at(right)].as_chunks_mut::<4>().0 {
+                for (below, &above) in pixel.iter_mut().zip(&color) {
+                    let mixed = f32::from(above) * part + f32::from(*below) * (1. - part);
+                    *below = mixed.round() as u8;
+                }
+            }
+        }
+    }
+    pixels
+}
+
+fn paint_pieces(area: &Area, drawn: &Drawn, scale: f32, window: &mut Window) {
+    // On whole pixels of the screen, so that nothing shows between two that touch.
+    let whole = |at: f32| px((at * scale).round() / scale);
+    for shape in drawn.back.iter().chain(&drawn.front) {
+        let Shape { place, color, part } = shape;
+        let color = Rgba {
+            a: *part,
+            ..gpui::rgb(*color)
+        };
+        let corner = |x: f32, y: f32| {
+            let at = area.at(x, y);
+            point(whole(at.x.into()), whole(at.y.into()))
+        };
+        let bounds = Bounds::from_corners(
+            corner(place.left.max(0.), place.top.max(0.)),
+            corner(place.right.min(area.width), place.bottom.min(area.height)),
+        );
+        window.paint_quad(fill(bounds, color));
+    }
+}
+
+/// `group` is what the page shows in front of it, inside the page area. `who` is the companion and
+/// its coat, for a theme with a picture of it.
 pub fn scene(
     look: Look,
     theme: &'static Theme,
     round: Pixels,
     group: Bounds<Pixels>,
+    who: Option<(Kind, usize)>,
+    dot: f32,
 ) -> impl IntoElement {
     let paint = move |bounds: Bounds<Pixels>, (): (), window: &mut Window, _: &mut App| {
-        let area = Area::new(bounds, round, group);
-        let colors = colors(look, theme);
-        match look {
-            Look::Dash => paper(&area, &colors, theme.is_dark(), window),
-            Look::Dusk => dusk(&area, &colors, window),
-            Look::Monsoon => monsoon(&area, &colors, window),
-            Look::Ink => stars(&area, &colors, window),
-            Look::Arcade => skyline(&area, &colors, window),
-            Look::Glass => {}
+        let area = Area {
+            dot,
+            ..Area::new(bounds, round, group)
+        };
+        paint_scene(look, theme, &area, who, window);
+    };
+    canvas(|_, _, _| {}, paint).absolute().inset_0()
+}
+
+/// Around the companion's ledge. It paints only if `is_free` says so, at the moment of painting,
+/// when every tab has its place.
+pub fn side_scene(
+    look: Look,
+    theme: &'static Theme,
+    dot: f32,
+    is_free: impl Fn() -> bool + 'static,
+) -> gpui::Canvas<()> {
+    let paint = move |bounds: Bounds<Pixels>, (): (), window: &mut Window, _: &mut App| {
+        if !is_free() {
+            return;
+        }
+        let area = Area {
+            dot,
+            ..Area::new(bounds, px(0.), Bounds::default())
+        };
+        let scale = window.scale_factor();
+        let drawn = pieces_of(look, theme, None, &area, scale, true);
+        paint_pieces(&area, &drawn, scale, window);
+    };
+    canvas(|_, _, _| {}, paint)
+}
+
+/// How wide the page is that a small picture shows, and what is in the middle of it.
+const SMALL_PAGE: f32 = 960.;
+pub const SMALL_GROUP: (f32, f32) = (560., 170.);
+
+/// The same scene on a small picture of the page.
+pub fn small_scene(
+    look: Look,
+    theme: &'static Theme,
+    round: Pixels,
+    who: Option<(Kind, usize)>,
+) -> impl IntoElement {
+    let paint = move |bounds: Bounds<Pixels>, (): (), window: &mut Window, _: &mut App| {
+        let zoom = f32::from(bounds.size.width) / SMALL_PAGE;
+        if zoom <= 0. {
+            return;
+        }
+        let height = f32::from(bounds.size.height) / zoom;
+        let (wide, high) = SMALL_GROUP;
+        let area = Area {
+            zoom,
+            left: bounds.left().into(),
+            top: bounds.top().into(),
+            width: SMALL_PAGE,
+            height,
+            round: f32::from(round) / zoom,
+            dot: 5.,
+            group: Rect::new((SMALL_PAGE - wide) / 2., (height - high) / 2., wide, high),
+        };
+        // Scrolled out of view.
+        let seen = window.content_mask().bounds.intersect(&bounds);
+        if seen.size.width <= px(0.) || seen.size.height <= px(0.) {
+            return;
+        }
+        if !look.is_new() {
+            return paint_scene(look, theme, &area, who, window);
+        }
+        let scale = window.scale_factor();
+        let whole = |at: Pixels| (f32::from(at) * scale).round();
+        let pixels = (
+            whole(bounds.size.width) as u32,
+            whole(bounds.size.height) as u32,
+        );
+        if let Some(picture) = small_picture(look, theme, who, &area, scale, pixels) {
+            // On whole pixels of the screen, one for each of the picture.
+            let place = Bounds::new(
+                point(
+                    px(whole(bounds.left()) / scale),
+                    px(whole(bounds.top()) / scale),
+                ),
+                size(px(pixels.0 as f32 / scale), px(pixels.1 as f32 / scale)),
+            );
+            let painted = window.paint_image(place, place, Corners::all(round), picture, 0, false);
+            if let Err(error) = painted {
+                tracing::warn!(%error, "the picture of a theme could not be shown");
+            }
         }
     };
     canvas(|_, _, _| {}, paint).absolute().inset_0()
+}
+
+fn paint_scene(
+    look: Look,
+    theme: &'static Theme,
+    area: &Area,
+    who: Option<(Kind, usize)>,
+    window: &mut Window,
+) {
+    let colors = colors(look, theme);
+    match look {
+        Look::Dash => paper(area, &colors, theme.is_dark(), window),
+        Look::Dusk => dusk(area, &colors, window),
+        Look::Monsoon => monsoon(area, &colors, window),
+        Look::Ink => stars(area, &colors, window),
+        Look::Arcade => skyline(area, &colors, window),
+        Look::Gothic
+        | Look::Berry
+        | Look::AfterHours
+        | Look::Sakura
+        | Look::Meadow
+        | Look::Frost
+        | Look::Orbit
+        | Look::Lagoon
+        | Look::Library
+        | Look::Neon => {
+            let scale = window.scale_factor();
+            let drawn = pieces_of(look, theme, who, area, scale, false);
+            paint_pieces(area, &drawn, scale, window);
+            corners(area, theme.chrome, window);
+        }
+        Look::Glass => {}
+    }
 }
 
 /// The edges of the sheets of paper, from the farthest.
@@ -406,8 +787,9 @@ fn dusk(area: &Area, colors: &Colors, window: &mut Window) {
     if let Some((x, y, radius)) = sun(area) {
         let disc = Bounds::new(
             area.at(x - radius, y - radius),
-            size(px(radius * 2.), px(radius * 2.)),
+            size(px(radius * 2. * area.zoom), px(radius * 2. * area.zoom)),
         );
+        let radius = radius * area.zoom;
         for (grow, part) in [(radius * HALO, 0.08), (radius * 0.4, 0.14)] {
             let color = Rgba {
                 a: part,
@@ -455,9 +837,9 @@ fn dusk(area: &Area, colors: &Colors, window: &mut Window) {
             );
             let crown = Bounds::new(
                 area.at(x - tall * 0.26, foot - tall),
-                size(px(tall * 0.52), px(tall * 0.72)),
+                size(px(tall * 0.52 * area.zoom), px(tall * 0.72 * area.zoom)),
             );
-            window.paint_quad(fill(crown, colors.shade).corner_radii(px(tall * 0.26)));
+            window.paint_quad(fill(crown, colors.shade).corner_radii(px(tall * 0.26 * area.zoom)));
         }
     }
 }
@@ -645,6 +1027,16 @@ mod tests {
             for dark in [true, false] {
                 let theme = build(look, dark, None, true);
                 let colors = colors(look, theme);
+                // Whatever these draw behind words, words can be read on it.
+                for area in areas().step_by(97) {
+                    for shape in drawn(look, theme, &area.sheet(1.), None).back {
+                        let color = shape.color;
+                        for text in [theme.text, theme.muted] {
+                            let found = contrast(text, gpui::rgb(color));
+                            assert!(found >= 4.5, "{look:?} dark {dark}: {found} on {color:06x}");
+                        }
+                    }
+                }
                 // Stars and drops are too small to lie behind a letter.
                 let mut places = colors.layers.clone();
                 if matches!(look, Look::Dusk | Look::Arcade) {
@@ -678,6 +1070,22 @@ mod tests {
             );
             Area::new(bounds, px(10.), group)
         })
+    }
+
+    /// Every piece costs a little each time that the window is drawn.
+    #[test]
+    fn no_picture_has_too_many_pieces() {
+        let area = areas().last().expect("there are some");
+        for look in Look::ALL.into_iter().filter(|look| look.is_new()) {
+            let theme = build(look, true, None, true);
+            let start = std::time::Instant::now();
+            let drawn = drawn(look, theme, &area.sheet(1.), Some((Kind::Rhino, 0)));
+            let took = start.elapsed();
+            let side = drawn_side(look, theme, 106, 36, 2.).len();
+            let page = drawn.back.len() + drawn.front.len();
+            println!("{look:?}: {page} on the page, {side} in the sidebar, {took:?}");
+            assert!(page < 5000 && side < 1500, "{look:?}: {page}, {side}");
+        }
     }
 
     #[test]
@@ -727,14 +1135,120 @@ mod tests {
         }
     }
 
+    /// What a shape covers.
+    fn covers(shape: &Shape) -> Rect {
+        let Place {
+            left,
+            top,
+            right,
+            bottom,
+        } = shape.place;
+        Rect {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    #[test]
+    fn no_piece_is_behind_the_sites() {
+        // One thread for each theme, because there are many sizes.
+        let look_at = |look: Look| {
+            let theme = build(look, true, None, true);
+            for area in areas() {
+                for scale in [1., 1.25, 1.5, 2.] {
+                    let name = format!("{look:?}, {} by {}", area.width, area.height);
+                    let who = Some((Kind::Owl, 1));
+                    let drawn = drawn(look, theme, &area.sheet(scale), who);
+                    let seat = frost::seat(&area.sheet(scale));
+                    for shape in &drawn.front {
+                        let place = covers(shape);
+                        // The northern lights stay away from the companion.
+                        let is_over = look == Look::Frost && shape.place.meets(&seat);
+                        assert!(!is_over, "{name}: {shape:?} at the companion");
+                        assert!(area.is_free(place), "{name}: {shape:?}");
+                        assert!(
+                            place.top > -8. && place.bottom < area.height + 1.,
+                            "{name}: {shape:?}"
+                        );
+                    }
+                    if area.group.bottom < area.height * 0.9 {
+                        for shape in &drawn.back {
+                            let place = covers(shape);
+                            assert!(place.top >= area.group.bottom - 0.5, "{name}: {shape:?}");
+                        }
+                    }
+                }
+            }
+        };
+        std::thread::scope(|threads| {
+            for look in Look::ALL.into_iter().filter(|look| look.is_new()) {
+                threads.spawn(move || look_at(look));
+            }
+        });
+    }
+
+    /// The tallest thing stands in the outer third, and the moon is there in usual windows.
+    #[test]
+    fn a_usual_window_shows_the_whole_picture() {
+        let find = |width: f32, height: f32| {
+            areas()
+                .min_by(|a, b| {
+                    let far = |it: &Area| (it.width - width).abs() + (it.height - height).abs();
+                    far(a).total_cmp(&far(b))
+                })
+                .expect("there are some")
+        };
+        for (width, height) in [(1280., 760.), (1640., 960.), (2300., 1300.)] {
+            let area = find(width, height);
+            let places = gothic::layout(&area.sheet(1.));
+            let (left, _) = places.tower.expect("a tower");
+            assert!(left > area.width * 0.6, "{width}: {left}");
+            let (.., moon) = places.moon.expect("a moon");
+            assert!(moon >= 12, "{width}: {moon}");
+            assert!(places.nave.is_some(), "{width}");
+            assert!(places.arch.is_some(), "{width}");
+            let places = berry::layout(&area.sheet(1.));
+            assert!(places.office.is_some(), "{width}");
+            let evening = after_hours::layout(&area.sheet(1.));
+            assert!(evening.tall.is_some(), "{width}");
+            assert!(evening.things.is_some(), "{width}");
+            assert!(evening.speakers[0].is_some(), "{width}");
+            let seen = sakura::layout(&area.sheet(1.));
+            assert!(seen.tree.is_some() && seen.train.is_some(), "{width}");
+            let seen = meadow::layout(&area.sheet(1.));
+            assert!(seen.cottage.is_some() && seen.flowers.is_some(), "{width}");
+            let frost = frost::layout(&area.sheet(1.));
+            assert!(frost.peak.is_some() && frost.low.is_some(), "{width}");
+            let orbit = orbit::layout(&area.sheet(1.));
+            assert!(orbit.house.is_some() && orbit.ringed.is_some(), "{width}");
+            let lagoon = lagoon::layout(&area.sheet(1.));
+            assert!(lagoon.reef.is_some() && lagoon.water.is_some(), "{width}");
+            let library = library::layout(&area.sheet(1.));
+            assert!(
+                library.stack.is_some() && library.chair.is_some() && library.table.is_some(),
+                "{width}"
+            );
+            let city = neon::layout(&area.sheet(1.));
+            assert!(city.tower.is_some(), "{width}");
+            assert!(city.low.is_some() && city.track.is_some(), "{width}");
+            assert!(places.letterbox.is_some(), "{width}");
+            let stamps = places.stamps.iter().flatten().count();
+            assert!(width < 1600. || stamps == 2, "{width}: {stamps}");
+        }
+    }
+
     #[test]
     fn a_scene_stays_inside_round_corners() {
         let area = Area {
+            zoom: 1.,
             left: 0.,
             top: 0.,
             width: 400.,
             height: 300.,
             round: 10.,
+            dot: 5.,
             group: Rect::default(),
         };
         assert_eq!(area.corner(0.), 10.);

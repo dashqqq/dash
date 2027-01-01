@@ -126,6 +126,10 @@ struct Inner {
     chosen: HashMap<String, bool>,
     /// The user has asked for the engine's own list of downloads.
     list_asked: Cell<bool>,
+    /// When the user opened that list with the keyboard, to go on in it.
+    list_has_keys: Cell<Option<Instant>>,
+    /// When the user asked for it. If it closes right after that, it opens again, once.
+    list_wanted: Cell<Option<Instant>>,
     /// See `sorting.rs`.
     sorting: HashMap<u64, sorting::Sorting>,
     /// See `EngineCommand::RevealNextDownload`.
@@ -2000,9 +2004,21 @@ impl Shared {
                     .cast::<ICoreWebView2_16>()?
                     .ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER),
                 ViewCommand::OpenDevTools => core.OpenDevToolsWindow(),
-                ViewCommand::ShowDownloadWarnings => {
-                    self.inner.borrow().list_asked.set(true);
-                    core.cast::<ICoreWebView2_9>()?.OpenDefaultDownloadDialog()
+                ViewCommand::ShowDownloadWarnings { keyboard } => {
+                    let list = core.cast::<ICoreWebView2_9>()?;
+                    // Asking for a list that is open closes it.
+                    let is_open = read_bool(|out| list.IsDefaultDownloadDialogOpen(out))?;
+                    let inner = self.inner.borrow();
+                    inner.list_asked.set(true);
+                    inner.list_has_keys.set(keyboard.then(Instant::now));
+                    inner.list_wanted.set(Some(Instant::now()));
+                    drop(inner);
+                    match (is_open, keyboard) {
+                        (false, _) => list.OpenDefaultDownloadDialog(),
+                        // It is new, and gets the keyboard, when it opens again.
+                        (true, true) => list.CloseDefaultDownloadDialog(),
+                        (true, false) => Ok(()),
+                    }
                 }
                 ViewCommand::Find(term) => self.find(id, view, &term),
                 ViewCommand::FindStep { forward: true } => {
@@ -2499,7 +2515,7 @@ fn command_name(command: &ViewCommand) -> &'static str {
         ViewCommand::SetZoom(_) => "set zoom",
         ViewCommand::Print => "print",
         ViewCommand::OpenDevTools => "open devtools",
-        ViewCommand::ShowDownloadWarnings => "show download warnings",
+        ViewCommand::ShowDownloadWarnings { .. } => "show download warnings",
         ViewCommand::Find(_) => "find",
         ViewCommand::FindStep { .. } => "find step",
         ViewCommand::StopFind => "stop find",

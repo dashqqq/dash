@@ -26,8 +26,9 @@ use crate::{
     until_free,
 };
 
-/// "off", or anything else for on. It is older than the other companions.
+/// "off", [`QUIET`], or anything else for on. It is older than the other companions.
 const ON: &str = "cat";
+const QUIET: &str = "quiet";
 const KIND: &str = "companion";
 const CARE: &str = "companion-care";
 /// Sites whose memory the user does not want to hear about.
@@ -79,9 +80,14 @@ pub(super) struct Stage {
 }
 
 impl Stage {
-    /// Where it sits, and where it goes when it would be in the way: parts of the width.
-    const SEAT: f32 = 0.84;
+    /// Where it goes when it would be in the way.
     const ASIDE: f32 = 1.;
+
+    /// Where it sits on this width, so that all of its home is there.
+    fn seat(width: f32, kind: Kind) -> f32 {
+        let half = companion::wide(kind) / 2.;
+        (width * 0.84).min(width - half).max(half).round()
+    }
 }
 
 /// Where they are, and how large it is drawn.
@@ -101,6 +107,10 @@ pub(super) struct Company {
     pub it: Option<Companion>,
     /// Which one it is, also while it is off.
     pub kind: Kind,
+    /// It shows what is going on, but only in still pictures.
+    pub quiet: bool,
+    /// The paper that the one before it has left on the ledge, until this one is there.
+    left_paper: Option<f32>,
     pub name: Entity<TextInput>,
     /// The next time it moves.
     timer: Option<Task<()>>,
@@ -119,6 +129,8 @@ pub(super) struct Company {
     perch_seen: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// In its own pixels, while it is on the page of a new tab.
     stage_width: Option<f32>,
+    /// Who sat there.
+    stage_kind: Option<Kind>,
     /// The list of suggestions has just opened or closed below it.
     pub aside: Option<bool>,
     /// Where it stood on the ledge, in its own pixels.
@@ -172,6 +184,10 @@ pub fn chosen_companion(settings: &HashMap<String, String>) -> Option<Companion>
     (setting(ON) != Some("off")).then(|| chosen(settings, kind, false))
 }
 
+pub fn is_quiet(settings: &HashMap<String, String>) -> bool {
+    settings.get(ON).is_some_and(|it| it == QUIET)
+}
+
 fn chosen(settings: &HashMap<String, String>, kind: Kind, private: bool) -> Companion {
     let coat = settings.get(kind.coat_setting());
     let coat = coat.and_then(|coat| coat.parse().ok()).unwrap_or(0);
@@ -194,6 +210,8 @@ impl Company {
         Self {
             it: is_on.then(|| chosen(settings, kind, private)),
             kind,
+            quiet: is_quiet(settings),
+            left_paper: None,
             name: cx.new(|cx| TextInput::new("Its name", cx)),
             timer: None,
             frames: false,
@@ -214,6 +232,7 @@ impl Company {
             drawn_at: Rc::default(),
             perch_seen: Rc::default(),
             stage_width: None,
+            stage_kind: None,
             aside: None,
             ledge_x: 25.,
             travel: None,
@@ -342,6 +361,10 @@ impl BrowserWindow {
         };
         let before = it.mood();
         let next = it.step(now, room);
+        // There, or something more important came up.
+        if !it.is_sent() && !matches!(next, Next::Frame) {
+            self.company.left_paper = None;
+        }
         let has_changed = it.mood() != before;
         let ignored = it.was_ignored();
         if ignored {
@@ -378,7 +401,7 @@ impl BrowserWindow {
     fn looks_new(&self, window: &Window) -> bool {
         let now = self.started.elapsed();
         self.company.it.as_ref().is_some_and(|it| {
-            let picture = it.picture(now, self.reduced_motion);
+            let picture = self.at_home(it.picture(now, self.is_companion_still()), window);
             self.company.shown.get() != Some(self.on_screen(picture, window))
         })
     }
@@ -447,6 +470,17 @@ impl BrowserWindow {
         let unit = companion::device_dot(self.dot(window), window.scale_factor());
         let width = stage.map(|stage| f32::from(stage.width) * window.scale_factor() / unit);
         let before = std::mem::replace(&mut self.company.stage_width, width);
+        let kind = self.company.it.as_ref().map(|it| it.kind);
+        let other = std::mem::replace(&mut self.company.stage_kind, kind) != kind;
+        // Another one has another seat.
+        if let (Some(_), Some(width)) = (before, width)
+            && other
+            && let Some(it) = &mut self.company.it
+        {
+            it.put(Stage::seat(width, it.kind), now);
+            self.company.travel = None;
+            return true;
+        }
         if let (Some(before), Some(width)) = (before, width)
             && before != width
             && let Some(it) = &mut self.company.it
@@ -466,13 +500,13 @@ impl BrowserWindow {
         match width {
             Some(width) => {
                 self.company.ledge_x = it.x();
-                it.put(width * Stage::SEAT, now);
+                it.put(Stage::seat(width, it.kind), now);
             }
             None => it.put(self.company.ledge_x, now),
         }
         it.watch(None, now);
         self.company.travel = None;
-        if !self.reduced_motion
+        if !self.is_companion_still()
             && let Some((from, dot)) = self.company.feet.get()
         {
             let since = now;
@@ -489,7 +523,11 @@ impl BrowserWindow {
         let scale = window.scale_factor();
         let width = f32::from(stage.width) * scale / companion::device_dot(stage.dot, scale);
         if let Some(it) = &mut self.company.it {
-            it.send(width * if aside { Stage::ASIDE } else { Stage::SEAT });
+            it.send(if aside {
+                width * Stage::ASIDE
+            } else {
+                Stage::seat(width, it.kind)
+            });
         }
     }
 
@@ -500,7 +538,7 @@ impl BrowserWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.stage(window).is_none() || self.reduced_motion {
+        if self.stage(window).is_none() || self.is_companion_still() {
             return;
         }
         let scale = window.scale_factor();
@@ -561,6 +599,53 @@ impl BrowserWindow {
         }
     }
 
+    /// In a call or before a camera, nothing jumps about for fun.
+    pub(super) fn is_filmed(&self) -> bool {
+        self.tabs.in_call()
+    }
+
+    /// Windows shows few animations, or the user wants it quiet.
+    fn is_companion_still(&self) -> bool {
+        self.reduced_motion || self.company.quiet
+    }
+
+    /// What it sits on at the page of a new tab: the middle in its own pixels, how high it is,
+    /// and the pieces. It belongs to the scene and is hidden with it.
+    fn home(&self, window: &Window) -> Option<(f32, f32, Vec<companion::Block>)> {
+        let theme = Theme::of(window);
+        if self.shows_welcome() || !self.has_scene(theme) {
+            return None;
+        }
+        let stage = self.stage(window)?;
+        let scale = window.scale_factor();
+        let width = f32::from(stage.width) * scale / companion::device_dot(stage.dot, scale);
+        let kind = self.company.it.as_ref()?.kind;
+        let middle = Stage::seat(width, kind);
+        let (high, blocks) = companion::home(self.choices.looks.look, theme.is_dark(), kind);
+        // On a high one, its ears need room below the toolbar.
+        let above = stage.ground - self.page_origin().1;
+        let fits = high <= 5. || above >= px((super::new_tab::HIGH + high) * stage.dot);
+        fits.then_some((middle, high, blocks))
+    }
+
+    /// The same picture, but standing on that and not in it.
+    fn at_home(&self, mut picture: Picture, window: &Window) -> Picture {
+        if let Some((middle, high, _)) = self.home(window)
+            && !picture.small
+        {
+            let it = self.company.it.as_ref();
+            let wide = it.map_or(0., |it| companion::wide(it.kind));
+            let rise = companion::rise(high, picture.x - middle, wide);
+            let is_up = it.is_some_and(Companion::is_up);
+            picture.up = if is_up {
+                picture.up.max(rise)
+            } else {
+                picture.up + rise
+            };
+        }
+        picture
+    }
+
     /// Where it can walk, if there is room for it.
     fn room(&self, window: &Window) -> Option<Room> {
         let ground = self.ground(window);
@@ -587,10 +672,14 @@ impl BrowserWindow {
         let perch = perch.filter(|_| stage.is_none()).filter(|place| {
             place.bottom() <= view.bottom() + px(1.) && place.top() >= view.top() - px(1.)
         });
+        // On the search box, all of a wide one stays above it.
+        let kind = self.company.it.as_ref().filter(|_| stage.is_some());
+        let side = kind.map_or(companion::SIDE, |it| companion::wide(it.kind) / 2.);
         Some(Room {
+            side,
             width: dots(width),
             height: dots(height).max(0.),
-            still: self.reduced_motion,
+            still: self.is_companion_still(),
             tiny: stage.is_none() && (self.layout == Layout::Horizontal || self.is_slim()),
             drop: drop.map(dots),
             perch: perch.map(|place| {
@@ -671,6 +760,31 @@ impl BrowserWindow {
         Some(foot.into_any_element())
     }
 
+    /// What the theme shows around the ledge. It is never behind a tab: it is as high as the
+    /// place that the companion has there, and gone when the tabs need more than the rest.
+    pub(super) fn ledge_scene(&self, theme: &'static Theme) -> Option<AnyElement> {
+        const LEAST: Pixels = px(168.);
+        let look = self.choices.looks.look;
+        let shows = look.has_ledge_scene()
+            && self.may_have_scenes(theme)
+            && self.company.it.is_some()
+            && !self.is_slim()
+            && self.side_width >= LEAST;
+        if !shows {
+            return None;
+        }
+        let list = self.tab_scroll.clone();
+        let is_free = move || list.max_offset().y <= px(0.5);
+        let scene = crate::scene::side_scene(look, theme, LEDGE_DOT, is_free);
+        let place = div()
+            .absolute()
+            .left(theme::SPACE_2)
+            .right(theme::SPACE_2)
+            .bottom(theme::STATUS_HEIGHT + theme::LEDGE_LINE)
+            .h(theme::LEDGE_HEIGHT);
+        Some(place.child(scene.size_full()).into_any_element())
+    }
+
     /// For the strip: the rest of the row.
     pub(super) fn strip_ledge(
         &self,
@@ -733,15 +847,19 @@ impl BrowserWindow {
         let now = self.started.elapsed();
         let (dot, ground) = (self.dot(window), self.ground(window));
         let travel = self.company.travel;
-        let still = self.reduced_motion;
+        let still = self.is_companion_still();
         let it = self.company.it.as_ref()?;
-        let mut picture = it.picture(now, still);
+        let mut picture = self.at_home(it.picture(now, still), window);
+        let home = self.home(window);
+        let left_paper = self.company.left_paper;
+        let theme = Theme::of(window);
         let on_screen = self.on_screen(picture, window);
         let it = self.company.it.as_mut()?;
         if let Some(travel) = travel {
             picture = picture.leaping(travel.from.x > ground.x + px(picture.x * dot));
         }
         let runs = it.runs(&picture);
+        let half = companion::wide(it.kind) / 2.;
         self.company.shown.set(Some(on_screen));
         let view = cx.entity();
         let drawn_at = self.company.drawn_at.clone();
@@ -766,6 +884,31 @@ impl BrowserWindow {
                 at = travel.from + (feet - travel.from) * done - point(px(0.), arc);
             } else {
                 last_feet.set(Some((feet, size)));
+            }
+            if let Some((middle, _, blocks)) = &home {
+                for &(x, y, wide, high, color, part) in blocks {
+                    let x = middle - half + x;
+                    let block = Bounds::new(
+                        point(
+                            px((f32::from(ground.x) * scale).round() / scale + x * unit),
+                            px((f32::from(ground.y) * scale).round() / scale - (y + high) * unit),
+                        ),
+                        gpui::size(px(wide * unit), px(high * unit)),
+                    );
+                    let color = gpui::Rgba {
+                        a: part,
+                        ..gpui::rgb(color)
+                    };
+                    window.paint_quad(gpui::fill(block, color));
+                }
+            }
+            if let Some(x) = left_paper {
+                folded_paper(
+                    point(ground.x + px(x * unit), ground.y),
+                    unit,
+                    theme,
+                    window,
+                );
             }
             companion::paint(&runs, at.x, at.y, size, picture.mirrored, window);
             Self::watch_pointer(&view, ground, unit, window);
@@ -839,7 +982,7 @@ impl BrowserWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.companion_awake(window) || self.reduced_motion {
+        if !self.companion_awake(window) || self.is_companion_still() {
             return;
         }
         let now = self.started.elapsed();
@@ -872,6 +1015,10 @@ impl BrowserWindow {
         // Far outside is how the window says that the pointer has left. That is no fast hand.
         let has_left = event.position.x < px(-5_000.);
         let picture = it.picture(now, false);
+        let picture = self.at_home(picture, window);
+        let Some(it) = &mut self.company.it else {
+            return;
+        };
         let from_middle = (at.0 - picture.x, at.1 - picture.up);
         if it.pointer((!has_left).then_some(from_middle), now) {
             self.move_companion(window, cx);
@@ -893,7 +1040,7 @@ impl BrowserWindow {
         let Some(it) = &self.company.it else {
             return false;
         };
-        let picture = it.picture(now, self.reduced_motion);
+        let picture = self.at_home(it.picture(now, self.is_companion_still()), window);
         if !it.is_at(at.0 - picture.x, at.1 - picture.up) {
             return false;
         }
@@ -1129,7 +1276,7 @@ impl BrowserWindow {
         if self.company.it.is_some() == on || (!on && self.guide_stops_leaving(window, cx)) {
             return;
         }
-        self.save_setting(ON, if on { "on" } else { "off" });
+        self.save_setting(ON, if on { self.liveliness() } else { "off" });
         self.renew_companion(on, window, cx);
     }
 
@@ -1144,8 +1291,50 @@ impl BrowserWindow {
         }
         self.company.kind = kind;
         self.save_setting(KIND, kind.setting());
-        self.save_setting(ON, "on");
+        self.save_setting(ON, self.liveliness());
+        let paper = self.leaves_paper(window);
         self.renew_companion(true, window, cx);
+        if let (Some((from, to)), Some(it)) = (paper, &mut self.company.it) {
+            // The paper stays where it was, and the new one comes and takes it.
+            it.put(from, self.started.elapsed());
+            it.send(to);
+            self.company.left_paper = Some(to);
+            self.move_companion(window, cx);
+        }
+    }
+
+    fn liveliness(&self) -> &'static str {
+        if self.company.quiet { QUIET } else { "on" }
+    }
+
+    /// Where the present one leaves the paper with the steps, and from where the next one comes.
+    fn leaves_paper(&self, window: &Window) -> Option<(f32, f32)> {
+        let it = self.company.it.as_ref()?;
+        let is_there = self.has_open_guide()
+            && self.has_paper(window)
+            && self.company.stage_width.is_none()
+            && it.mood() == Mood::Idle
+            && !self.is_companion_still()
+            && self.companion_awake(window);
+        let room = self.room(window).filter(|_| is_there)?;
+        let to = it.x();
+        // From the side with more room.
+        let from = if to > room.width / 2. { 0. } else { room.width };
+        Some((from, to))
+    }
+
+    pub(super) fn make_quiet(&mut self, quiet: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.company.quiet == quiet {
+            return;
+        }
+        self.company.quiet = quiet;
+        if self.company.it.is_some() {
+            self.save_setting(ON, self.liveliness());
+        }
+        self.company.left_paper = None;
+        self.company.travel = None;
+        self.move_companion(window, cx);
+        cx.notify();
     }
 
     fn renew_companion(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -1206,6 +1395,18 @@ impl BrowserWindow {
         self.tell_helper();
         cx.notify();
     }
+}
+
+/// Folded once, on the ledge.
+fn folded_paper(at: Point<Pixels>, unit: f32, theme: &Theme, window: &mut Window) {
+    let mut block = |x: f32, y: f32, wide: f32, high: f32, color: gpui::Rgba| {
+        let corner = point(at.x + px(x * unit), at.y - px((y + high) * unit));
+        let size = gpui::size(px(wide * unit), px(high * unit));
+        window.paint_quad(gpui::fill(Bounds::new(corner, size), color));
+    };
+    block(-5., 0., 10., 7., theme.muted);
+    block(-4., 1., 8., 5., theme.raised);
+    block(-4., 3., 8., 1., theme.border);
 }
 
 #[cfg(test)]

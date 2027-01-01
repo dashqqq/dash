@@ -1,5 +1,24 @@
 # Changes
 
+## 0.1.0-beta.4 (1 January 2027)
+
+Already have dash? Press "Update now" in dash, or start the new setup. Everything stays.
+
+It failed the 4-hour memory test twice and is published as an exception: see [docs/MEASURED.md](docs/MEASURED.md).
+
+- **Themes in a gallery:** try one, keep it or go back. Ten new ones in pixels: Gothic Midnight, Berry Post, After Hours, Neon Circuit, Sakura Station, Meadow Mail, Frostline, Orbit, Lagoon and Velvet Library. Each has a small scene in the sidebar, too. Your theme stays as it is. With the keyboard, arrow keys go from theme to theme, and small windows show two in a row
+- **Your companion sits on something different in each theme,** and is glad when you finish your steps. You choose how lively it is: usual, quiet or off
+- **Give to your companion** also works with a right click on a picture among the selected steps, and joins a warning box to its step
+- Closing a window with unfinished steps asks once
+
+### Fixed
+
+- After the warning about a file that is not commonly downloaded, the next shortcut was lost. With Ctrl+Shift+N no private window opened
+- Ctrl+F with a word that was selected by a double click jumped to another place with the same word, often to the end of the page. It stays at the selected one now
+- "Show the safety warning" closed the warning if it was open already
+- When dash started with the settings: the name of the companion was missing, and "Moving in" went on looking for other browsers until it was pressed again
+- With the keyboard, a theme below the edge of the window was reached but not shown
+
 ## 0.1.0-beta.3 (30 December 2026)
 
 Already have dash? Press "Update now" in dash, or start the new setup. Everything stays.

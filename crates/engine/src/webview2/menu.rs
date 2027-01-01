@@ -145,7 +145,12 @@ fn choices(target: &ICoreWebView2ContextMenuTarget, private: bool) -> Result<Vec
         // What is typed into a field, and above all a password, stays there.
         // SAFETY: `read_bool` passes a valid out pointer.
         let typed = read_bool(|out| unsafe { target.IsEditable(out) })?;
-        let is_text = kind == COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_SELECTED_TEXT;
+        // A picture among the selected steps belongs to them.
+        let is_text = [
+            COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_SELECTED_TEXT,
+            COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_IMAGE,
+        ]
+        .contains(&kind);
         if !private && !typed && is_text && words.chars().any(|it| !it.is_whitespace()) {
             let fits = words.chars().nth(MOST_GIVEN).is_none();
             choices.push(MenuChoice::Give(fits.then_some(words)));

@@ -29,7 +29,7 @@ pub use bring::Brought;
 use database::Database;
 use futures::channel::oneshot;
 pub use moves::{Move, OldPage};
-pub use parts::{Found, Seen, look, settle, settle_failed};
+pub use parts::{Ended, First, Found, Seen, look, settle, settle_failed};
 pub use passing::is_check;
 pub use private::{
     Known, drop_private, forget_private, has_private_note, note_private, private_notes,

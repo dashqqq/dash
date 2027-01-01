@@ -1,11 +1,15 @@
 //! The companion that shows what dash is doing and looks after the PC.
 
 mod body;
+mod home;
 mod mind;
 mod pixels;
 
 pub use body::Kind;
-pub use mind::{Companion, GREETS, HURRY, Job, MIDDLE, Mood, News, Next, Picture, Room, greeting};
+pub use home::{Block, home, rise, wide};
+pub use mind::{
+    Companion, GREETS, HURRY, Job, MIDDLE, Mood, News, Next, Picture, Room, SIDE, greeting,
+};
 pub use pixels::{HEIGHT, Run, WIDTH};
 
 use body::Pose;

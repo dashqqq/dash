@@ -40,6 +40,9 @@ impl BrowserWindow {
         }
         self.hide_popup(cx);
         self.reveal.wanted.set(true);
+        if forward && self.go_to_keep(window, cx) {
+            return;
+        }
         if forward {
             window.focus_next(cx);
         } else {
@@ -72,6 +75,31 @@ impl BrowserWindow {
     fn focus_page_end(&mut self, forward: bool) {
         self.page_has_focus = true;
         self.command_active(ViewCommand::FocusEnd { forward });
+    }
+
+    /// From the engine's own list, to where the user was. The list may take the keyboard only a
+    /// moment after it has opened, so dash looks more than once.
+    pub(super) fn take_keyboard_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keyboard_stays();
+        cx.spawn_in(window, async move |this, cx| {
+            for wait in [100, 200, 400] {
+                let wait = std::time::Duration::from_millis(wait);
+                cx.background_executor().timer(wait).await;
+                crate::until_free(cx.window_handle(), cx).await;
+                if this.update(cx, |this, _| this.keyboard_stays()).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn keyboard_stays(&self) {
+        let page = engine::ViewId(self.tabs.active().id.0);
+        self.send(crate::Action::KeyboardBack {
+            window: self.host,
+            page: self.page_has_focus.then_some(page),
+        });
     }
 
     /// Tab was pressed at the end of the page.

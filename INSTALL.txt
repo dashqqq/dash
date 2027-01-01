@@ -1,8 +1,8 @@
-dash 0.1.0-beta.3
+dash 0.1.0-beta.4
 =================
 
-dash is a small web browser for Windows 10 and 11, 64 bit, made by dashqqq.
-Thank you for trying it.
+dash is a small web browser for Windows 10 and 11, 64 bit, made by
+Akash Deep Baruah (@dashqqq). Thank you for trying it.
 
 KEEP YOUR USUAL BROWSER, and use dash as a second one. This is an early
 version that has been tested on one PC only. Don't keep anything in it that
@@ -25,10 +25,10 @@ INSTALL
 
 Not sure which file to take? Take Setup.
 
-  Setup:    dash-0.1.0-beta.3-setup.exe
+  Setup:    dash-0.1.0-beta.4-setup.exe
             Start it and press "Install". dash is then in the Start menu.
 
-  Portable: dash-0.1.0-beta.3-portable.zip
+  Portable: dash-0.1.0-beta.4-portable.zip
             For using dash without installing it. Right-click the file,
             choose "Extract All", and start dash.exe in the new folder.
 
@@ -145,3 +145,5 @@ dash sends no reports by itself. Once a day it looks on its page at GitHub for
 a new version, which you can turn off in Settings. The part that shows the
 pages is made by Microsoft. It tells Microsoft about pages and downloads, to
 warn you of dangerous ones. More is in PRIVACY.txt.
+
+Copyright 2026 Akash Deep Baruah. Licences: LICENSE-MIT or LICENSE-APACHE.

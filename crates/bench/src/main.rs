@@ -20,8 +20,10 @@ mod everyday;
 mod fast;
 mod feel;
 mod film;
+mod film_hour;
 mod films;
 mod glow;
+mod guard;
 mod hand;
 mod hostile;
 mod idle;
@@ -47,6 +49,7 @@ mod soak;
 mod speed;
 mod suggest;
 mod tabs;
+mod theme_cost;
 mod tools;
 mod trust;
 mod typing;
@@ -135,6 +138,8 @@ usage: bench <what> [--runs N] [--settle SECONDS] [--minutes N]
   kills      stop dash by force while it saves, downloads and upgrades
   leaks      each feature many times, and what still grows (--runs 500)
   soak       open, sleep, wake and close tabs for hours (--minutes 120)
+  theme-cost CPU and memory of a new tab in some themes, and of the gallery (--runs 3)
+  film-hour  a video in front of ten tabs: memory, CPU, pictures (--minutes 60)
   compare    memory of dash, Chrome and Edge with 10 and 20 websites
 
 Build dash first: cargo build --release -p app";
@@ -150,6 +155,9 @@ fn main() -> Result<()> {
     let what = args.next().unwrap_or_default();
     if what.is_empty() && std::env::current_exe()?.ends_with("dash.exe") {
         return upgrade::pretend_broken();
+    }
+    if what == "guard" {
+        return guard::run(&args.collect::<Vec<_>>());
     }
     if what == "--after-dash" {
         return updates::pretend_setup(&std::env::args().skip(1).collect::<Vec<_>>());
@@ -233,6 +241,8 @@ fn main() -> Result<()> {
         "idle" => idle::run(settings.runs),
         "leaks" => leaks::run(port, settings.runs),
         "soak" => soak::run(port, settings.minutes),
+        "film-hour" => film_hour::run(port, settings.minutes),
+        "theme-cost" => theme_cost::run(port, settings.runs),
         "kills" => kills::run(port, settings.runs),
         "compare" => compare::run(settings.runs),
         "wake" => sites::wake(settings.runs, port),
@@ -528,7 +538,8 @@ impl Dash {
         // Someone may be working on this PC: "--at" puts every window where they are not.
         let place = std::env::var("DASH_TEST_PLACE").ok();
         let at = place.iter().flat_map(|place| ["--at", place]);
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        command
             .args(at)
             .args(KEYBOARD.load(Ordering::Relaxed).then_some("--keyboard"))
             .args(args)
@@ -536,8 +547,8 @@ impl Dash {
             .arg("--profile")
             .arg(&profile.0)
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
+            .stdout(Stdio::piped());
+        let mut child = guard::start(&mut command)?;
         let output = child.stdout.take().context("no output")?;
         let (sender, lines) = mpsc::channel();
         // Windows can be set so that no program comes to the front while another one has the

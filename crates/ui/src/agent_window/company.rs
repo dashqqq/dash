@@ -7,7 +7,7 @@ use gpui::{AnyElement, Bounds, Context, Pixels, Task, Window, canvas, point, pre
 
 use super::AgentWindow;
 use crate::{
-    browser_window::company::chosen_companion,
+    browser_window::company::{chosen_companion, is_quiet},
     companion::{self, Companion, HURRY, Job, News, Next, Picture, Room},
     motion, theme, until_free,
 };
@@ -20,6 +20,8 @@ pub(super) struct Company {
     pub it: Option<Companion>,
     timer: Option<Task<()>>,
     frames: bool,
+    /// The user wants it quiet.
+    quiet: bool,
     shown: Option<Picture>,
 }
 
@@ -33,6 +35,7 @@ impl Company {
             it,
             timer: None,
             frames: false,
+            quiet: is_quiet(settings),
             shown: None,
         }
     }
@@ -46,9 +49,10 @@ impl AgentWindow {
 
     fn room(&self, window: &Window) -> Room {
         Room {
+            side: companion::SIDE,
             width: f32::from(self.page_area(window).size.width) / Self::unit(window),
             height: 0.,
-            still: self.reduced_motion,
+            still: self.reduced_motion || self.company.quiet,
             drop: None,
             perch: None,
             tiny: false,
@@ -103,7 +107,7 @@ impl AgentWindow {
         it.watch(Some((x, y)), now);
         self.move_companion(window, cx);
         cx.notify();
-        if goes && !self.reduced_motion {
+        if goes && !self.reduced_motion && !self.company.quiet {
             Duration::from_secs_f32(HURRY) + LOOKS
         } else {
             LOOKS
@@ -165,7 +169,7 @@ impl AgentWindow {
         let ground = area.origin - point(px(0.), theme::LEDGE_LINE);
         let now = self.started.elapsed();
         let it = self.company.it.as_mut()?;
-        let picture = it.picture(now, self.reduced_motion);
+        let picture = it.picture(now, self.reduced_motion || self.company.quiet);
         let runs = it.runs(&picture);
         self.company.shown = Some(picture);
         let paint = move |_: Bounds<Pixels>, (), window: &mut Window, _: &mut gpui::App| {

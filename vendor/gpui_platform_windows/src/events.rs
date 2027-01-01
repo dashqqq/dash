@@ -1156,7 +1156,15 @@ impl WindowsWindowInner {
             } as _);
         }
 
-        drag_area
+        // dash: Windows would look for title buttons of its own here, which dash doesn't have. In a
+        // maximized window it found them over the toolbar, with snap layouts and "Close".
+        let mut inside = RECT::default();
+        unsafe { GetClientRect(handle, &mut inside) }.log_err();
+        let is_inside = cursor_point.x >= 0
+            && cursor_point.y >= 0
+            && cursor_point.x < inside.right
+            && cursor_point.y < inside.bottom;
+        drag_area.or(is_inside.then_some(HTCLIENT as _))
     }
 
     /// dash: GPUI answers for the place where it last saw the pointer. A finger, or a pointer

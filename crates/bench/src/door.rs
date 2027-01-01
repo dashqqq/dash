@@ -33,20 +33,21 @@ fn program() -> Result<PathBuf> {
 /// What becomes of another start with these words. A message to the user would keep it open.
 pub fn start(profile: &Path, more: &[&str], limit: Duration) -> Result<String> {
     let place = std::env::var("DASH_TEST_PLACE").ok();
-    let mut dash = Command::new(program()?)
-        .arg("--profile")
-        .arg(profile)
-        .args(
-            place
-                .iter()
-                .flat_map(|place| ["--at", place])
-                .filter(|_| more.is_empty()),
-        )
-        .args(more)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
+    let mut dash = crate::guard::start(
+        Command::new(program()?)
+            .arg("--profile")
+            .arg(profile)
+            .args(
+                place
+                    .iter()
+                    .flat_map(|place| ["--at", place])
+                    .filter(|_| more.is_empty()),
+            )
+            .args(more)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )?;
     let end = Instant::now() + limit;
     while Instant::now() < end {
         if let Some(status) = dash.try_wait()? {

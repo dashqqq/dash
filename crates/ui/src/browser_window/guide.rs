@@ -12,6 +12,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::{BrowserWindow, geometry::Layout, popup::Anchor};
 use crate::{
+    companion::News,
     controls::{icon, icon_button, main_button, quiet_button, small_button},
     icons,
     popup::{Choice, Row},
@@ -34,6 +35,8 @@ pub(super) struct Guide {
     folded: bool,
     /// Whether to say how long it stays. Only until the first step is done.
     explains: bool,
+    /// The user wanted to close the window, was asked about these steps and stayed.
+    asked: bool,
 }
 
 /// What the user does with it, in the menus.
@@ -83,6 +86,49 @@ fn is_number(line: &str) -> bool {
     (1..=2).contains(&digits.len()) && digits.bytes().all(|it| it.is_ascii_digit())
 }
 
+/// What a page calls a box beside its steps. In other languages the box stays a step.
+const BOXES: [&str; 10] = [
+    "warning",
+    "caution",
+    "danger",
+    "attention",
+    "important",
+    "note",
+    "notice",
+    "tip",
+    "hint",
+    "info",
+];
+
+/// "WARNING", "Note:" or "TIP Take two" at the beginning of a line: the word, and what follows it.
+/// "Note the number" is a step.
+fn box_of(line: &str) -> Option<(&str, &str)> {
+    let end = line
+        .find(|it: char| !it.is_alphabetic())
+        .unwrap_or(line.len());
+    let (word, rest) = line.split_at(end);
+    if !BOXES.iter().any(|it| word.eq_ignore_ascii_case(it)) {
+        return None;
+    }
+    let text = rest.trim_start_matches([':', '!', ' ']);
+    let is_loud = word.len() > 1 && word.chars().all(char::is_uppercase);
+    let is_marked = text.is_empty() || rest.starts_with([':', '!']);
+    (is_marked || is_loud && rest.starts_with(' ')).then_some((word, text))
+}
+
+/// Puts a box behind the step that it belongs to. Without one, or if both together are too long,
+/// it stays alone, so that no word is lost.
+fn add_box(steps: &mut Vec<String>, text: String) {
+    if let Some(step) = steps.last_mut()
+        && step.graphemes(true).count() + 1 + text.graphemes(true).count() <= LONGEST
+    {
+        step.push(' ');
+        step.push_str(&text);
+    } else {
+        steps.push(text);
+    }
+}
+
 /// One step for each line of the text. Nothing is shortened: too much is no list.
 fn steps_of(selected: &str) -> Result<Vec<SharedString>, Unfit> {
     let ends = |it: char| {
@@ -93,6 +139,8 @@ fn steps_of(selected: &str) -> Result<Vec<SharedString>, Unfit> {
     };
     let mut steps: Vec<String> = Vec::new();
     let mut number: Option<String> = None;
+    // The name of a box, whose text comes in the next line.
+    let mut named: Option<String> = None;
     for line in selected.split(ends) {
         let line = line
             .split_whitespace()
@@ -104,7 +152,17 @@ fn steps_of(selected: &str) -> Result<Vec<SharedString>, Unfit> {
         if line.is_empty() {
             continue;
         }
-        if is_number(&line) {
+        if let Some(name) = named.take() {
+            add_box(&mut steps, format!("{name}: {line}"));
+        } else if let Some((name, text)) = box_of(&line)
+            && number.is_none()
+        {
+            if text.is_empty() {
+                named = Some(name.to_owned());
+            } else {
+                add_box(&mut steps, format!("{name}: {text}"));
+            }
+        } else if is_number(&line) {
             steps.extend(number.replace(line));
         } else {
             steps.push(match number.take() {
@@ -117,6 +175,9 @@ fn steps_of(selected: &str) -> Result<Vec<SharedString>, Unfit> {
         }
     }
     steps.extend(number);
+    if let Some(name) = named {
+        add_box(&mut steps, name);
+    }
     if steps.is_empty() {
         Err(Unfit::Empty)
     } else if steps.len() > MOST {
@@ -135,6 +196,7 @@ impl Guide {
             at: 0,
             folded: false,
             explains,
+            asked: false,
         }
     }
 
@@ -263,14 +325,20 @@ impl BrowserWindow {
                 self.switch_companion(false, window, cx);
             }
             step => {
+                let was_open = self.has_open_guide();
                 if let Some(guide) = &mut self.guide
                     && let Some(at) = guide.step(&step)
                 {
                     guide.at = at;
                     guide.explains = false;
                 }
+                // Glad about it once, if it has nothing more important to do.
+                if was_open && !self.has_open_guide() && !self.is_filmed() {
+                    self.tell_news(News::TaskDone, window, cx);
+                }
             }
         }
+        self.guide_is_over(window, cx);
         if in_popup {
             if self.guide.is_some() {
                 self.show_guide(window, cx);
@@ -279,6 +347,34 @@ impl BrowserWindow {
             }
         }
         cx.notify();
+    }
+
+    /// What closing the window would lose of it, or nothing. The user is asked only once.
+    pub(super) fn guide_ends(&self) -> String {
+        // Windows does not wait for a list of steps.
+        if self.session_ends {
+            return String::new();
+        }
+        let guide = self
+            .guide
+            .as_ref()
+            .filter(|it| !it.is_finished() && !it.asked);
+        guide.map_or_else(String::new, |guide| {
+            let name = self.helper();
+            match guide.steps.len() {
+                1 => format!("{name} still has your note. Closing forgets it. "),
+                _ => format!(
+                    "{name} still has your steps, at {}. Closing forgets them. ",
+                    guide.place()
+                ),
+            }
+        })
+    }
+
+    pub(super) fn guide_was_asked(&mut self) {
+        if let Some(guide) = &mut self.guide {
+            guide.asked = true;
+        }
     }
 
     pub(super) fn forget_guide(&mut self, cx: &mut Context<Self>) {
@@ -313,10 +409,14 @@ impl BrowserWindow {
     }
 
     /// Whether the sidebar has room for the paper. Otherwise a button in the toolbar opens it.
-    fn has_paper(&self, window: &Window) -> bool {
+    pub(super) fn has_paper(&self, window: &Window) -> bool {
         self.layout == Layout::Vertical
             && !self.is_slim()
             && window.viewport_size().height >= LOWEST
+    }
+
+    pub(super) fn has_open_guide(&self) -> bool {
+        self.guide.as_ref().is_some_and(|it| !it.is_finished())
     }
 
     /// What the button takes from the address bar.
@@ -525,6 +625,41 @@ mod tests {
         );
         assert_eq!(all("Name\tCount\na | b\t2"), ["Name Count", "a | b 2"]);
         assert_eq!(all("Stepan 1\n350\n12345"), ["Stepan 1", "350", "12345"]);
+    }
+
+    #[test]
+    fn a_box_belongs_to_the_step_before_it() {
+        assert_eq!(
+            all("Unplug it.\nWARNING\nIt is hot.\nOpen it.\nNote: Keep the screws.\nTIP Take two."),
+            [
+                "Unplug it. WARNING: It is hot.",
+                "Open it. Note: Keep the screws. TIP: Take two."
+            ]
+        );
+        // These are steps.
+        let steps = [
+            "Note the number.",
+            "Tip it over.",
+            "Info",
+            "Important files go first",
+        ];
+        assert_eq!(all(&steps[..2].join("\n")), steps[..2]);
+        assert_eq!(all(steps[3]), steps[3..]);
+        // Before the first step, and at the end, no word is lost.
+        assert_eq!(all("Caution:\nHot.\nGo"), ["Caution: Hot.", "Go"]);
+        assert_eq!(all("Go\nWarning"), ["Go Warning"]);
+        assert_eq!(all("Warning"), ["Warning"]);
+        // Too long together, but not alone.
+        let (step, text) = ("a".repeat(400), "b".repeat(200));
+        assert_eq!(
+            all(&format!("{step}\nWarning: {text}")),
+            [step, format!("Warning: {text}")]
+        );
+        // The number of a step does not get lost to a box.
+        assert_eq!(
+            all("1.\nNote: read this\n2.\nGo"),
+            ["1. Note: read this", "2. Go"]
+        );
     }
 
     #[test]

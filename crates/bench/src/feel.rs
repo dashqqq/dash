@@ -19,6 +19,9 @@ use crate::{
 const SECTION: f64 = 120.;
 const FLOOD: Duration = Duration::from_secs(3);
 
+/// On the screen.
+type Spot = (i32, i32);
+
 struct Feel {
     test: Test,
     hand: Hand,
@@ -54,6 +57,37 @@ impl Feel {
         );
         slowest
     }
+}
+
+/// Up and down the list of sections, a thousand places a second.
+fn flood(feel: &mut Feel, process: u32, page: &str, (from, to): (Spot, Spot)) -> Result<()> {
+    let ((left, top), (_, low)) = (from, to);
+    let mut sent = 0;
+    let mut flood = Vec::new();
+    let split = idle::sample_while(process, || {
+        flood.push(feel.frames(|hand| {
+            let start = Instant::now();
+            while start.elapsed() < FLOOD {
+                // Windows sleeps too long for this, so it waits awake.
+                while start.elapsed() < Duration::from_millis(sent) {
+                    std::hint::spin_loop();
+                }
+                sent += 1;
+                let step = sent as i32 % 200;
+                let part = if step < 100 { step } else { 200 - step };
+                hand.point(left, top + (low - top) * part / 100)?;
+            }
+            Ok(())
+        })?);
+        Ok(())
+    })?;
+    println!(
+        "{page}: {sent} places in {} s, {}",
+        FLOOD.as_secs(),
+        idle::describe(&split)
+    );
+    feel.report("a 1,000 Hz mouse over the sections", &mut flood);
+    Ok(())
 }
 
 pub fn run(runs: usize, port: u16) -> Result<()> {
@@ -97,34 +131,12 @@ pub fn run(runs: usize, port: u16) -> Result<()> {
     }
     feel.report("a notch of the wheel", &mut times);
 
-    // Up and down the list of sections, a thousand places a second.
-    let (left, top) = places[0];
-    let (_, low) = places[1];
-    let mut sent = 0;
-    let mut flood = Vec::new();
-    let split = idle::sample_while(process, || {
-        flood.push(feel.frames(|hand| {
-            let start = Instant::now();
-            while start.elapsed() < FLOOD {
-                // Windows sleeps too long for this, so it waits awake.
-                while start.elapsed() < Duration::from_millis(sent) {
-                    std::hint::spin_loop();
-                }
-                sent += 1;
-                let step = sent as i32 % 200;
-                let part = if step < 100 { step } else { 200 - step };
-                hand.point(left, top + (low - top) * part / 100)?;
-            }
-            Ok(())
-        })?);
-        Ok(())
-    })?;
-    println!(
-        "{sent} places in {} s, {}",
-        FLOOD.as_secs(),
-        idle::describe(&split)
-    );
-    feel.report("a 1,000 Hz mouse over the sections", &mut flood);
+    // On the page with the pictures of the themes, and on one without.
+    flood(&mut feel, process, "Look", (places[0], places[1]))?;
+    let (x, y) = places[1];
+    feel.hand.press_at(x, y, Button::Left)?;
+    thread::sleep(Duration::from_millis(500));
+    flood(&mut feel, process, "Privacy", (places[0], places[1]))?;
     let asked = Instant::now();
     feel.test.is("screen")?;
     println!("dash answers {} ms after it", asked.elapsed().as_millis());

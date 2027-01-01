@@ -149,6 +149,7 @@ pub enum Control {
     TestOffline(bool),
     ShowCertificateWarning,
     SwitchCompanion(bool),
+    QuietCompanion(bool),
     Companion(String),
     Coat(usize),
     /// Any tab above this many MB is heavy, and the companion looks for one now.
@@ -229,6 +230,7 @@ impl BrowserWindow {
 
     pub fn describe(&self, window: &Window, cx: &Context<Self>) -> String {
         let tab = self.tabs.active();
+        let tile = self.tile_with_keyboard(window, cx);
         let focus = if self.page_has_focus {
             "page"
         } else if self.address_focused(window, cx) {
@@ -243,6 +245,8 @@ impl BrowserWindow {
             "tabs"
         } else if self.library.list.is_focused(window) {
             "list"
+        } else if let Some(look) = tile {
+            look.name()
         } else if self.control_focused(window, cx) {
             "control"
         } else {
@@ -265,7 +269,7 @@ impl BrowserWindow {
         };
         format!(
             "tab {} of {}, focus {focus}, problem {}, screen {}, menu {}, look {look}, search {}, \
-             notice {}, key {}, welcome {}, zoom {:.0}, found {found}, {}, at {}, words {}, copied {}, looks for {}, guide {}, bar {:?}, shown {}",
+             notice {}, key {}, welcome {}, zoom {:.0}, found {found}, {}, at {}, words {}, copied {}, looks for {}, guide {}, theme {}, named {}, bar {:?}, shown {}",
             tab.id.0,
             self.tabs.list().len(),
             problem.as_deref().unwrap_or("none"),
@@ -282,6 +286,8 @@ impl BrowserWindow {
             crate::text_input::pretended_clipboard().unwrap_or_default(),
             self.find_input.read(cx).text(),
             self.describe_guide(),
+            self.describe_theme(),
+            self.company.name.read(cx).text(),
             self.address_mark(cx),
             self.address.read(cx).text(),
         )
@@ -425,6 +431,7 @@ impl BrowserWindow {
             Control::TestOffline(on) => self.command_active(ViewCommand::PretendOffline(on)),
             Control::ShowCertificateWarning => self.show_certificate_warning(window, cx),
             Control::SwitchCompanion(on) => self.switch_companion(on, window, cx),
+            Control::QuietCompanion(quiet) => self.make_quiet(quiet, window, cx),
             Control::Companion(name) => {
                 if let Some(kind) = crate::companion::Kind::from_setting(&name) {
                     self.choose_companion(kind, window, cx);
